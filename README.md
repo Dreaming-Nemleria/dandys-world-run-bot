@@ -4,7 +4,7 @@ A Discord bot for hosting Dandy's World runs.
 
 - Serious, casual and lab runs
 - All 40 toons, with emojis and art
-- Players type the lab cards they're bringing, so the host can check them quickly
+- Players add the lab cards they're bringing, so the host can check them quickly
 - Waitlist for full runs
 - Renames a voice channel for the run and changes it back after
 - Voice activity or push-to-talk for each run
@@ -27,7 +27,7 @@ The bot renames the voice channel during the run and changes it back after.
 ### Joining
 
 1. Pick a toon on the post and the bot DMs you the Roblox link.
-2. For lab runs, press **My Cards** and type up to 4 cards, like `Day Off, Turbo`.
+2. For lab runs, press **My Cards** and pick or type up to 4 cards.
 3. Press **Leave Run** if you can't make it.
 
 If the run is full, press **Join Waitlist** to get a DM when a spot opens.
@@ -38,6 +38,7 @@ If the run is full, press **Join Waitlist** to get a DM when a spot opens.
 |---|---|---|
 | `/raid start` | Post a run | Hosts |
 | `/raid manage` | Manage a run | Hosts |
+| `/raid cards` | Add your lab cards, with suggestions while you type | Everyone |
 | `/raid list` | Show active runs | Everyone |
 | `/raid help` | Show help | Everyone |
 | `/raid setup` | Host roles, ping role, toons, emojis, casual roles | Manage Server |

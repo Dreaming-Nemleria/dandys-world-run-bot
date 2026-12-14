@@ -24,7 +24,7 @@ from embeds import (
 )
 from runs import RunSetup
 from text import find_roblox_link, strip_links
-from views.cards import AddCardsView, CardsForm
+from views.cards import AddCardsView, CardsForm, CardsPanel
 from views.manage import ManagePanel, RunPicker
 from views.setup import SetupPanel, ToonPanel, save_toon
 from views.signup import SignupView
@@ -570,12 +570,11 @@ class LifecycleTests(BotTestCase):
         await self.cog.signup(ib, run, "Vee")
 
         await self.cog.open_cards(ia, run)
-        form = ia.response.send_modal.await_args.args[0]
-        self.assertIsInstance(form, CardsForm)
+        self.assertIsInstance(ia.response.send_message.await_args.kwargs["view"], CardsPanel)
+        form = CardsForm(CardsPanel(self.cog, run, 1))
         form.typed._value = "day of, zzz"
         await form.on_submit(ia)
         self.assertEqual({1: ["Day Off", "zzz"]}, run.cards)
-        self.assertIn("I don't know zzz", ia.response.send_message.await_args.args[0])
         self.assertEqual("<@1>: Day Off, zzz", build_run_embed(run).fields[0].value)
         summary = build_manage_embed(run).description
         self.assertIn("**Day Off**: One fewer Twisted", summary)
@@ -583,6 +582,69 @@ class LifecycleTests(BotTestCase):
 
         await self.cog.leave(ia, run)
         self.assertEqual({}, run.cards)
+
+    async def test_card_panel(self):
+        a = fake_member(1)
+        run = await self.start(RunSetup(raid_type="lab", team={"Vee": 1}), a)
+        i = fake_interaction(self.guild, a)
+        await self.cog.signup(i, run, "Vee")
+        panel = CardsPanel(self.cog, run, 1)
+        self.check_panel(panel)
+        for deck in ([], ["Day Off"], ["Day Off", "Turbo", "Ward: Vee", "Bored"], ["q", "boxten"]):
+            panel.set_deck(deck)
+            for group in (None, *cards.GROUPS):
+                panel.group = group
+                self.check_panel(panel)
+
+        # Picking from a menu keeps cards from the other menus
+        panel.set_deck(["Turbo", "Day Off"])
+        panel.group = "Rare"
+        panel.clear_items()
+        panel.build()
+        menu = next(c for c in panel.children if getattr(c, "options", None))
+        self.assertEqual(3, menu.max_values)
+        menu._values = ["Cardio", "Blind Spot"]
+        with patch.object(type(menu), "values", ["Cardio", "Blind Spot"]):
+            await menu.callback(i)
+        self.assertEqual(["Turbo", "Cardio", "Blind Spot"], run.cards[1])
+
+        # Unknown cards get suggestions
+        panel.read("boxten, my own card, turbo, recess, bored")
+        self.assertEqual(["boxten", "my own card", "Turbo", "Recess"], run.cards[1])
+        self.assertIn("Bored", panel.note)
+        name, close = panel._unknown()
+        self.assertEqual(("boxten", "Ward: Boxten"), (name, close[0]))
+        await panel._swap(name, close[0])(i)
+        self.assertEqual("Ward: Boxten", run.cards[1][0])
+        if panel._unknown():
+            await panel._skip("my own card")(i)
+        self.assertIsNone(panel._unknown())
+
+        # The buttons stop working once the player leaves
+        await self.cog.leave(i, run)
+        self.assertFalse(await panel.interaction_check(i))
+
+    async def test_cards_command(self):
+        a = fake_member(1)
+        run = await self.start(RunSetup(raid_type="lab", team={"Vee": 1}), a)
+        i = fake_interaction(self.guild, a)
+        command = RaidCog.raid_cards.callback
+        await command(self.cog, i)
+        self.assertIn("Sign up", i.response.send_message.await_args.args[0])
+        await self.cog.signup(i, run, "Vee")
+        await command(self.cog, i, "Day Off", "", "turbo")
+        self.assertEqual(["Day Off", "Turbo"], run.cards[1])
+
+        i.namespace = [("card1", "Day Off"), ("card2", "da")]
+        choices = await self.cog.suggest_cards(i, "da")
+        self.assertNotIn("Day Off", [c.value for c in choices])
+        for typed in ("", "da", "ward", "twisted", "x" * 100):
+            i.namespace = [("card1", typed)]
+            choices = await self.cog.suggest_cards(i, typed)
+            self.assertLessEqual(len(choices), 25)
+            self.assertTrue(all(1 <= len(c.name) <= 100 for c in choices))
+        self.assertEqual("Turbo", cards.search("turb")[0])
+        self.assertIn("Fast Feet", cards.search("feet"))
 
     async def test_voice_channel_problems(self):
         host = fake_member(100)

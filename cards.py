@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 from pathlib import Path
 
@@ -18,14 +19,20 @@ from text import strip_links
 
 _FILE = Path(__file__).parent / "assets" / "cards.json"
 
-# card name -> what it does
-EFFECTS = {
-    name: effect
-    for group in json.loads(_FILE.read_text(encoding="utf-8")).values()
-    for name, effect in group.items()
-}
+# group -> card name -> what it does
+GROUPS: dict[str, dict[str, str]] = json.loads(_FILE.read_text(encoding="utf-8"))
+EFFECTS = {name: effect for group in GROUPS.values() for name, effect in group.items()}
 
 NAME_LIMIT = 40
+MENU_LIMIT = 25  # Discord's limit for one menu
+
+
+def menus(group: str) -> list[list[str]]:
+    """Split a group's cards into evenly sized menus."""
+    names = sorted(GROUPS[group], key=str.lower)
+    count = math.ceil(len(names) / MENU_LIMIT)
+    size = math.ceil(len(names) / count)
+    return [names[i:i + size] for i in range(0, len(names), size)]
 
 
 # Reading what players type
@@ -46,6 +53,15 @@ def canonical(typed: str) -> str:
         return _BY_KEY[key]
     close = difflib.get_close_matches(key, _BY_KEY, n=1, cutoff=0.85)
     return _BY_KEY[close[0]] if close else typed[:NAME_LIMIT]
+
+
+def search(text: str, limit: int = MENU_LIMIT) -> list[str]:
+    """Cards matching some text, best first: starts with it, contains it, then similar spelling."""
+    key = _key(text)
+    starts = [n for n in EFFECTS if _key(n).startswith(key)]
+    contains = [n for n in EFFECTS if key in _key(n)]
+    close = [_BY_KEY[k] for k in difflib.get_close_matches(key, _BY_KEY, n=limit, cutoff=0.5)]
+    return list(dict.fromkeys(starts + contains + close))[:limit]
 
 
 def parse(text: str) -> tuple[list[str], list[str]]:

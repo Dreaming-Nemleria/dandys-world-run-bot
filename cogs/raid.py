@@ -4,6 +4,7 @@ cogs/raid.py - all raid commands for Dandy's World Run Bot
 Slash commands:
   /raid start   - hosts only, opens the panel for setting up and posting a run
   /raid manage  - hosts only, opens the panel for closing, editing, ending or cancelling a run
+  /raid cards   - pick Lab Cards with suggestions while typing
   /raid list    - show all active runs in this server
   /raid setup   - Manage Server only, host roles, ping role, toons, emojis, casual roles
   /raid help    - explain how everything works
@@ -28,7 +29,7 @@ import toons
 from embeds import build_help_embed, build_join_embed, build_run_embed, build_run_list_embed
 from runs import Run, RunSetup
 from text import strip_links
-from views.cards import AddCardsView, CardsForm
+from views.cards import AddCardsView, CardsPanel
 from views.manage import ManagePanel, RunPicker
 from views.setup import SetupPanel
 from views.signup import JoinLinks, SignupView
@@ -121,6 +122,45 @@ class RaidCog(commands.Cog):
                 await ManagePanel(self, matches[0]).open(interaction)
                 return
         await RunPicker(self, runs, interaction.guild).open(interaction)
+
+    @raid_group.command(name="cards", description="Set the Lab Cards you're bringing to a lab run")
+    @app_commands.describe(
+        card1="Start typing to see suggestions", card2="Another card",
+        card3="Another card", card4="Another card",
+    )
+    async def raid_cards(
+        self, interaction: discord.Interaction, card1: str = "", card2: str = "",
+        card3: str = "", card4: str = "",
+    ):
+        mine = [
+            r for r in self.runs.get(interaction.guild.id, [])
+            if r.setup.is_lab and r.slot_of(interaction.user.id)
+        ]
+        here = [r for r in mine if r.channel_id == interaction.channel_id]
+        if not mine:
+            await interaction.response.send_message("Sign up for a lab run first.", ephemeral=True)
+            return
+        run = (here or mine)[-1]
+        panel = CardsPanel(self, run, interaction.user.id)
+        typed = [c for c in (card1, card2, card3, card4) if c]
+        if typed:
+            panel.read("\n".join(typed))
+        await panel.open(interaction)
+        if typed:
+            await self.refresh_post(run)
+
+    @raid_cards.autocomplete("card1")
+    @raid_cards.autocomplete("card2")
+    @raid_cards.autocomplete("card3")
+    @raid_cards.autocomplete("card4")
+    async def suggest_cards(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        picked = {value for _, value in interaction.namespace if value != current}
+        names = [n for n in cards.search(current, 30) if n not in picked][:25]
+        return [
+            app_commands.Choice(name=f"{n}: {cards.short_effect(n)}"[:100], value=n) for n in names
+        ]
 
     @raid_group.command(name="list", description="Show all active runs in this server")
     async def raid_list(self, interaction: discord.Interaction):
@@ -355,7 +395,7 @@ class RaidCog(commands.Cog):
         extra = {}
         if run.setup.is_lab and not run.cards.get(member.id):
             notes.append("Bringing Lab Cards? Add them so the host can see.")
-            extra["view"] = AddCardsView(self, run)
+            extra["view"] = AddCardsView(self, run, member.id)
         await interaction.followup.send("\n".join([reply, *notes]), ephemeral=True, **extra)
         if not previous:
             await self._send_join_card(interaction, run, slot)
@@ -412,28 +452,7 @@ class RaidCog(commands.Cog):
                 "Pick a toon first, then add your cards.", ephemeral=True
             )
             return
-        await interaction.response.send_modal(CardsForm(self, run, interaction.user.id))
-
-    async def save_cards(self, interaction: discord.Interaction, run: Run, typed: str):
-        """Read the cards a player typed, fix the spelling and show them on the post."""
-        if await self._reply_if_over(interaction, run):
-            return
-        member_id = interaction.user.id
-        if not run.slot_of(member_id):
-            await interaction.response.send_message(
-                "You're not signed up for this run any more.", ephemeral=True
-            )
-            return
-        deck, extra = cards.parse(typed)
-        run.cards[member_id] = deck
-        lines = [f"Your cards: **{', '.join(deck)}**" if deck else "Your cards were cleared."]
-        unknown = [c for c in deck if c not in cards.EFFECTS]
-        if unknown:
-            lines.append(f"I don't know {', '.join(unknown)}, so check the spelling.")
-        if extra:
-            lines.append(f"You can bring {config.MAX_CARDS}, so I left out {', '.join(extra)}.")
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
-        await self.refresh_post(run)
+        await CardsPanel(self, run, interaction.user.id).open(interaction)
 
     async def join_waitlist(self, interaction: discord.Interaction, run: Run):
         if await self._reply_if_over(interaction, run):
