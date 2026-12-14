@@ -4,9 +4,7 @@ cogs/raid.py - all raid commands for Dandy's World Run Bot
 Slash commands:
   /raid start   - hosts only, opens the panel for setting up and posting a run
   /raid manage  - hosts only, opens the panel for closing, editing, ending or cancelling a run
-  /raid list    - show all active runs in this server
   /raid setup   - Manage Server only, host roles, ping role, toons, emojis, casual roles
-  /raid help    - explain how everything works
 
 Hosts = Manage Server permission OR a host role picked in /raid setup.
 
@@ -20,12 +18,11 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-import cards
 import config
 import emojis
 import storage
 import toons
-from embeds import build_help_embed, build_join_embed, build_run_embed, build_run_list_embed
+from embeds import build_join_embed, build_run_embed
 from runs import Run, RunSetup
 from text import strip_links
 from views.cards import AddCardsView, CardsPanel
@@ -122,14 +119,6 @@ class RaidCog(commands.Cog):
                 return
         await RunPicker(self, runs, interaction.guild).open(interaction)
 
-    @raid_group.command(name="list", description="Show all active runs in this server")
-    async def raid_list(self, interaction: discord.Interaction):
-        runs = self.runs.get(interaction.guild.id, [])
-        if not runs:
-            await interaction.response.send_message("No active runs right now.", ephemeral=True)
-            return
-        await interaction.response.send_message(embed=build_run_list_embed(runs), ephemeral=True)
-
     @raid_group.command(
         name="setup",
         description="Host roles, ping role, toons, emojis and casual roles (Manage Server only)",
@@ -137,10 +126,6 @@ class RaidCog(commands.Cog):
     @app_commands.check(_can_set_up)
     async def raid_setup(self, interaction: discord.Interaction):
         await SetupPanel(self, interaction.guild).open(interaction)
-
-    @raid_group.command(name="help", description="How to join, host and set up runs")
-    async def raid_help(self, interaction: discord.Interaction):
-        await interaction.response.send_message(embed=build_help_embed(), ephemeral=True)
 
     async def cog_app_command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError

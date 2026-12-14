@@ -34,12 +34,12 @@ If the run is full, press **Join Waitlist** to get a DM when a spot opens.
 
 ## Commands
 
+Players only need the buttons on the post.
+
 | Command | What it does | Who can use it |
 |---|---|---|
 | `/raid start` | Post a run | Hosts |
-| `/raid manage` | Manage a run | Hosts |
-| `/raid list` | Show active runs | Everyone |
-| `/raid help` | Show help | Everyone |
+| `/raid manage` | Manage a run if you can't find its post | Hosts |
 | `/raid setup` | Host roles, ping role, toons, emojis, casual roles | Manage Server |
 
 Hosts are anyone with Manage Server, plus the roles you pick in `/raid setup`.

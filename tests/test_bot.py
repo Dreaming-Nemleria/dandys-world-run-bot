@@ -16,10 +16,8 @@ from cogs.raid import RaidCog, _can_host, _can_set_up, _next_channel_name
 from embeds import (
     build_cancelled_embed,
     build_completed_embed,
-    build_help_embed,
     build_manage_embed,
     build_run_embed,
-    build_run_list_embed,
     join_capped,
 )
 from runs import RunSetup
@@ -27,7 +25,6 @@ from text import find_roblox_link, strip_links
 from views.cards import AddCardsView, CardsForm, CardsPanel
 from views.manage import ManagePanel, RunPicker
 from views.setup import SetupPanel, ToonPanel, save_toon
-from views.signup import SignupView
 from views.start import DetailsForm, StartPanel, parse_limit, parse_slots
 from voice import VoiceChannels
 
@@ -407,13 +404,12 @@ class PayloadTests(BotTestCase):
             run.view.refresh()
             for embed in (
                 build_run_embed(run), build_manage_embed(run),
-                build_completed_embed(run, "", ""), build_run_list_embed([run] * 30),
+                build_completed_embed(run, "", ""),
             ):
                 self.check_embed(embed)
             self.check_view(run.view)
             self.check_panel(ManagePanel(self.cog, run))
             self.check_panel(RunPicker(self.cog, [run] * 30, self.guild))
-        self.check_embed(build_help_embed())
 
     async def test_25_casual_roles_use_a_menu(self):
         storage.set_casual_roles(GUILD, [f"Role {i}" for i in range(25)])

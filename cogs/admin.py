@@ -23,7 +23,13 @@ class AdminCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    admin_group = app_commands.Group(name="admin", description="Bot owner commands")
+    # Hidden from everyone who isn't a server administrator, to keep players' command lists short
+    admin_group = app_commands.Group(
+        name="admin",
+        description="Bot owner commands",
+        guild_only=True,
+        default_permissions=discord.Permissions(administrator=True),
+    )
 
     @admin_group.command(name="guilds", description="List every server the bot is in (owner only)")
     @app_commands.check(_is_bot_owner)
