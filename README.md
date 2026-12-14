@@ -1,3 +1,5 @@
+![Balloon clown banner](assets/readme/banner.png)
+
 # Dandy's World Run Bot
 
 A Discord bot for hosting Dandy's World runs.
@@ -83,6 +85,8 @@ Restart the bot after any change.
 ```bash
 python -m unittest discover -s tests
 ```
+
+![Balloon clown with confetti](assets/readme/balloons.png)
 
 ## Credits
 
