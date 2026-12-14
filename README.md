@@ -2,6 +2,10 @@
   <img src="assets/readme/banner.png" alt="Balloon clown banner" width="100%">
 </p>
 
+<p align="center">
+  <img src="assets/readme/icon.png" alt="Clown icon" width="140">
+</p>
+
 <h1 align="center">Dandy's World Run Bot</h1>
 
 <p align="center">A Discord bot for hosting Dandy's World runs.</p>
