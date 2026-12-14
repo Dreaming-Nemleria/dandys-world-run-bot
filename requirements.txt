@@ -1,0 +1,4 @@
+discord.py>=2.7.0
+# Older versions have known security holes
+aiohttp>=3.14.4
+python-dotenv>=1.0.0

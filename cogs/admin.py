@@ -1,0 +1,75 @@
+"""
+cogs/admin.py - bot owner commands
+
+Slash commands:
+  /admin guilds            - list every server the bot is in (owner only)
+  /admin leave <server_id> - leave a server by ID (owner only)
+"""
+
+from __future__ import annotations
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+import config
+
+
+async def _is_bot_owner(interaction: discord.Interaction) -> bool:
+    return await interaction.client.is_owner(interaction.user)
+
+
+class AdminCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    admin_group = app_commands.Group(name="admin", description="Bot owner commands")
+
+    @admin_group.command(name="guilds", description="List every server the bot is in (owner only)")
+    @app_commands.check(_is_bot_owner)
+    async def admin_guilds(self, interaction: discord.Interaction):
+        guilds = sorted(self.bot.guilds, key=lambda g: g.name.lower())
+        lines = []
+        for g in guilds:
+            owner = g.owner.display_name if g.owner else "Unknown"
+            lines.append(f"**{g.name}** — `{g.id}` — {g.member_count} members — Owner: {owner}")
+        desc = "\n".join(lines) if lines else "Not in any servers."
+        embed = discord.Embed(
+            title=f"Servers ({len(guilds)})",
+            description=desc,
+            color=config.EMBED_COLOR,
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @admin_group.command(name="leave", description="Leave a server by ID (owner only)")
+    @app_commands.check(_is_bot_owner)
+    @app_commands.describe(server_id="The server ID to leave (copy from /admin guilds)")
+    async def admin_leave(self, interaction: discord.Interaction, server_id: str):
+        try:
+            gid = int(server_id)
+        except ValueError:
+            await interaction.response.send_message("Invalid ID — must be a number.", ephemeral=True)
+            return
+        guild = self.bot.get_guild(gid)
+        if not guild:
+            await interaction.response.send_message(
+                f"No server found with ID `{server_id}`. The bot may not be in it.",
+                ephemeral=True,
+            )
+            return
+        name = guild.name
+        # Respond before leaving so the message goes through even if this is the current guild
+        await interaction.response.send_message(f"Leaving **{name}** (`{gid}`).", ephemeral=True)
+        await guild.leave()
+
+    @admin_guilds.error
+    @admin_leave.error
+    async def on_owner_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        if isinstance(error, app_commands.CheckFailure):
+            await interaction.response.send_message(
+                "This command is restricted to the bot owner.", ephemeral=True
+            )
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AdminCog(bot))
