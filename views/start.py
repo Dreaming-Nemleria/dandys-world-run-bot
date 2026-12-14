@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+import config
 import emojis
 import storage
 import toons
@@ -182,10 +183,8 @@ class StartPanel(Panel):
             self._build_toons()
             return
         setup = self.setup
-        for raid_type in ("serious", "casual", "lab"):
-            self._switch(
-                raid_type.capitalize(), setup.raid_type == raid_type, self._set_type(raid_type), 0
-            )
+        for raid_type, name in config.RUN_TYPES.items():
+            self._switch(name, setup.raid_type == raid_type, self._set_type(raid_type), 0)
         self._add_channel_menu()
         voice = setup.voice_activity_on
         self._switch(f"Voice Activity: {'On' if voice else 'Off'}", voice, self._toggle_voice, 2)

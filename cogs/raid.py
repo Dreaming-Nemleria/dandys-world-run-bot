@@ -4,7 +4,7 @@ cogs/raid.py - all raid commands for Dandy's World Run Bot
 Slash commands:
   /raid start   - hosts only, opens the panel for setting up and posting a run
   /raid manage  - hosts only, opens the panel for closing, editing, ending or cancelling a run
-  /raid setup   - Manage Server only, permission check, roles, toons, emojis, casual roles
+  /raid setup   - Manage Server only, permission check, roles, toons, emojis, open run roles
 
 Hosts = Manage Server permission OR a host role picked in /raid setup.
 
@@ -131,7 +131,7 @@ class RaidCog(commands.Cog):
 
     @raid_group.command(
         name="setup",
-        description="Host roles, ping role, toons, emojis and casual roles (Manage Server only)",
+        description="Host roles, ping role, toons, emojis and open run roles (Manage Server only)",
     )
     @app_commands.check(_can_set_up)
     async def raid_setup(self, interaction: discord.Interaction):
@@ -410,7 +410,7 @@ class RaidCog(commands.Cog):
             return
         if not run.slot_of(interaction.user.id):
             await interaction.response.send_message(
-                "Pick a toon first, then add your cards.", ephemeral=True
+                "Sign up first, then add your cards.", ephemeral=True
             )
             return
         await CardsPanel(self, run, interaction.user.id).open(interaction)

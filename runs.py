@@ -46,16 +46,16 @@ class RunSetup:
 
     @property
     def kind(self) -> str:
-        return self.raid_type.capitalize()
+        return config.RUN_TYPES[self.raid_type]
 
     @property
     def uses_toons(self) -> bool:
-        """Serious and lab runs have toon slots. Casual runs have open roles instead."""
-        return self.raid_type != "casual"
+        """Open runs have roles anyone can pick instead of toon slots."""
+        return self.raid_type not in ("casual", "lab_casual")
 
     @property
     def is_lab(self) -> bool:
-        return self.raid_type == "lab"
+        return self.raid_type in ("lab", "lab_casual")
 
     @property
     def voice_activity_on(self) -> bool:
@@ -88,7 +88,7 @@ class Run:
     setup: RunSetup
     host_id: int
     channel_id: int
-    players: dict[str, list[int]]  # toon or casual role -> member IDs
+    players: dict[str, list[int]]  # toon or open run role -> member IDs
     emojis: dict[str, discord.Emoji] = field(default_factory=dict)
     vc: discord.VoiceChannel | None = None
     message: discord.PartialMessage | None = None
@@ -117,7 +117,7 @@ class Run:
 
     @property
     def total(self) -> int | None:
-        """Most players the run can hold, or None for a casual run with no limit."""
+        """Most players the run can hold, or None for an open run with no limit."""
         limits = []
         if self.setup.uses_toons:
             limits.append(sum(self.setup.team.values()))

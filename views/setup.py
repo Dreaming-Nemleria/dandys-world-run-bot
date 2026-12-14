@@ -81,7 +81,7 @@ def save_toon(guild: discord.Guild, typed: str, slots: str, emoji: str) -> str:
     return f"Saved **{name}** with {plural(int(slots), 'slot')}."
 
 
-class CasualRolesForm(Form, title="Casual Run Roles"):
+class CasualRolesForm(Form, title="Open Run Roles"):
     roles = discord.ui.TextInput(
         label="One role button per line", style=discord.TextStyle.paragraph, max_length=1500
     )
@@ -95,12 +95,12 @@ class CasualRolesForm(Form, title="Casual Run Roles"):
         lines = (line.strip()[:80] for line in strip_links(self.roles.value).splitlines())
         roles = list(dict.fromkeys(filter(None, lines)))
         if not roles:
-            self.panel.note = "Casual runs need at least one role."
+            self.panel.note = "Open runs need at least one role."
         elif len(roles) > MAX_CASUAL_ROLES:
-            self.panel.note = f"Casual runs can have up to {MAX_CASUAL_ROLES} roles."
+            self.panel.note = f"Open runs can have up to {MAX_CASUAL_ROLES} roles."
         else:
             storage.set_casual_roles(interaction.guild.id, roles)
-            self.panel.note = "Casual roles saved."
+            self.panel.note = "Open run roles saved."
         await self.panel.show(interaction)
 
 
@@ -147,7 +147,7 @@ class SetupPanel(Panel):
             value=", ".join(r.mention for r in ptt_roles[:MAX_ROLES]) or "Nobody",
         )
         embed.add_field(
-            name="Casual roles",
+            name="Open run roles",
             value=join_capped(storage.get_casual_roles(guild_id), ", "),
             inline=False,
         )
@@ -195,7 +195,7 @@ class SetupPanel(Panel):
         self.add_item(ptt_menu)
 
         self.button("Toons & Emojis", self._open_toons, style=discord.ButtonStyle.primary, row=3)
-        self.button("Casual Roles", self._open_roles, row=3)
+        self.button("Open Run Roles", self._open_roles, row=3)
         self.button("Fix Voice Channels", self._fix_voice, row=3)
         self.button("Check Again", self.show, row=3)
 

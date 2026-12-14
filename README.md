@@ -10,7 +10,7 @@
   <b><a href="https://discord.com/oauth2/authorize?client_id=1478226294306111662">Add it to your server</a></b> or <a href="#running-your-own">run your own</a>.
 </p>
 
-- Serious, casual and lab runs
+- Gardenview and Lab runs, with set toons or open to anyone
 - All 40 toons, with emojis and art
 - Players add the lab cards they're bringing, so the host can check them quickly
 - Waitlist for full runs
@@ -23,8 +23,8 @@
 ### Hosting
 
 1. Type `/raid start`.
-2. Pick **Serious**, **Casual** or **Lab**, then pick a voice channel.
-3. Press **Toons** and tick the ones you want (casual runs don't need this).
+2. Pick **Gardenview** or **Lab**, then pick a voice channel (**Open** runs let anyone join, with no set toons).
+3. Press **Toons** and tick the ones you want (open runs don't need this).
 4. Press **Post Run** and paste your Roblox link.
 5. When you're done, press **Manage** on the post, then **End Run**.
 
@@ -48,7 +48,7 @@ Players only need the buttons on the post.
 |---|---|---|
 | `/raid start` | Post a run | Hosts |
 | `/raid manage` | Manage a run if you can't find its post | Hosts |
-| `/raid setup` | Permission check, host and ping roles, toons, emojis, casual roles | Manage Server |
+| `/raid setup` | Permission check, host and ping roles, toons, emojis, open run roles | Manage Server |
 
 Hosts are anyone with Manage Server, plus the roles you pick in `/raid setup`.
 

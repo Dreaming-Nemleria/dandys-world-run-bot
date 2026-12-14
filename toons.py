@@ -61,7 +61,7 @@ def emoji_name(toon: str) -> str:
 
 
 def art_path(toon: str) -> Path | None:
-    """The toon's full-body picture, or None for custom toons and casual roles."""
+    """The toon's full-body picture, or None for custom toons and open run roles."""
     path = ART_DIR / f"{_file_name(toon)}.png"
     return path if toon in PLAYABLE and path.exists() else None
 

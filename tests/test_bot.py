@@ -321,7 +321,7 @@ class ParsingTests(unittest.TestCase):
         self.assertRegex(text, r"…and \d+ more$")
 
     def test_channel_names(self):
-        self.assertEqual("Casual Run", _next_channel_name("Casual", {"General"}))
+        self.assertEqual("Lab (Open) Run", _next_channel_name("Lab (Open)", {"General"}))
         self.assertEqual("Lab Run 3", _next_channel_name("Lab", {"Lab Run", "Lab Run 2"}))
 
     def test_only_roblox_links_get_through(self):
@@ -364,7 +364,7 @@ class PayloadTests(BotTestCase):
         self.check_panel(panel)
         panel.setup.team = {}
         self.check_panel(panel)
-        for raid_type in ("casual", "lab", "serious"):
+        for raid_type in ("casual", "lab", "lab_casual", "serious"):
             panel.setup.raid_type = raid_type
             self.check_panel(panel)
         panel.setup.team = dict(panel.roster)
@@ -394,6 +394,7 @@ class PayloadTests(BotTestCase):
             RunSetup(team={n: 8 for n in toons.PLAYABLE[:20]}, **rules),
             RunSetup(team={n: 8 for n in toons.PLAYABLE}, **rules),
             RunSetup(raid_type="casual"),
+            RunSetup(raid_type="lab_casual", **rules),
             RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE[:20]}, **rules),
             RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE}, **rules),
         ]
@@ -568,7 +569,7 @@ class LifecycleTests(BotTestCase):
         self.assertEqual("Lab Run", self.vc.name)
 
         await self.cog.open_cards(ia, run)
-        self.assertIn("Pick a toon", ia.response.send_message.await_args.args[0])
+        self.assertIn("Sign up first", ia.response.send_message.await_args.args[0])
         await self.cog.signup(ia, run, "Bassie")
         self.assertIsInstance(ia.followup.send.await_args.kwargs["view"], AddCardsView)
         await self.cog.signup(ib, run, "Vee")
@@ -702,7 +703,7 @@ class LifecycleTests(BotTestCase):
     async def test_restart_puts_channels_back_and_upgrades_host_roles(self):
         self.write_config({"waitroom_channel_id": 5})
         await self.start(RunSetup(team={"Vee": 1}))
-        self.assertEqual("Serious Run", self.vc.name)
+        self.assertEqual("Gardenview Run", self.vc.name)
         self.guild.roles += [fake_role(5, "Host"), fake_role(6, "Other")]
         self.cog = RaidCog(MagicMock(guilds=[self.guild]))
         await self.cog.on_ready()
@@ -854,6 +855,31 @@ class LifecycleTests(BotTestCase):
         i = fake_interaction(self.guild, a)
         await self.cog.open_manage(i, run)
         self.assertIn("Manage Server", i.response.send_message.await_args.args[0])
+
+    async def test_open_lab_run(self):
+        a, b = fake_member(1), fake_member(2)
+        run = await self.start(RunSetup(raid_type="lab_casual"), a, b)
+        self.assertEqual("Lab (Open) Run", self.vc.name)
+        self.assertEqual(["Distractor", "Extractor", "Support"], list(run.players))
+        self.assertIn("My Cards", [c.label for c in run.view.children])
+        for member in (a, b):  # no slot limits
+            await self.cog.signup(fake_interaction(self.guild, member), run, "Support")
+        self.assertEqual([1, 2], run.players["Support"])
+        run.cards[1] = [next(iter(cards.EFFECTS))]
+        embed = build_run_embed(run)
+        self.check_embed(embed)
+        self.assertIn("<@1>", next(f.value for f in embed.fields if f.name == "Lab Cards"))
+        self.assertIn("Lab (Open) Run (2)", embed.description)
+
+    def test_saved_runs_from_before_open_lab_still_load(self):
+        storage.set_last_setup(GUILD, 1, {
+            "raid_type": "casual", "voice_activity": {"serious": True, "casual": False, "lab": True},
+        })
+        setup = RunSetup.load(GUILD, 1)
+        self.assertEqual("Gardenview (Open)", setup.kind)
+        self.assertFalse(setup.voice_activity_on)
+        setup.raid_type = "lab_casual"
+        self.assertTrue(setup.voice_activity_on)
 
     async def test_owner_commands_only_show_in_the_owners_server(self):
         import bot
