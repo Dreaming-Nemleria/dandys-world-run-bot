@@ -8,6 +8,8 @@ This policy covers the official hosted Dandy’s World Run Bot, operated by Drea
 
 The bot uses Discord user, server, channel, and role IDs to check permissions and run signups. It uses display names, nicknames, toon or role choices, waitlist entries, and submitted Lab Cards to organize runs. It may temporarily change nicknames and voice channel settings and uses the original values to restore them. The bot does not record voice audio.
 
+For bot administration, the bot owner can privately see which Discord servers the bot is installed in, their names and IDs, member counts, and the server owners’ display names when available. This does not show which other servers any individual user belongs to.
+
 ## What others can see
 
 People who can view a run’s signup post can see its roster and submitted Lab Cards. The bot sends the host’s Roblox link to players who sign up by Discord DM or private reply. Those posts, DMs, and replies are handled by Discord under [Discord’s Privacy Policy](https://discord.com/privacy). Discord messages are separate from the bot’s stored data and may remain after a run ends.
