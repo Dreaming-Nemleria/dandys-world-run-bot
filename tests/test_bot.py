@@ -855,6 +855,33 @@ class LifecycleTests(BotTestCase):
         await self.cog.open_manage(i, run)
         self.assertIn("Manage Server", i.response.send_message.await_args.args[0])
 
+    async def test_owner_commands_only_show_in_the_owners_server(self):
+        import bot
+
+        def names(client, guild=None):
+            return {c.name for c in client.tree.get_commands(guild=guild)}
+
+        async def started(server_id):
+            client = bot.RunBot(command_prefix="!", intents=discord.Intents.none())
+            with (
+                patch.dict(os.environ, {"OWNER_SERVER_ID": server_id}),
+                patch("emojis.sync_app_emojis", AsyncMock()),
+                patch.object(client.tree, "sync", AsyncMock()) as sync,
+            ):
+                await client.setup_hook()
+            return client, sync
+
+        home = discord.Object(GUILD)
+        client, sync = await started(str(GUILD))
+        self.assertEqual({"raid"}, names(client))
+        self.assertEqual({"admin"}, names(client, home))
+        self.assertEqual([None, home], [c.kwargs.get("guild") for c in sync.await_args_list])
+
+        for unset in ("", "not a number"):
+            client, sync = await started(unset)
+            self.assertEqual({"raid", "admin"}, names(client))
+            sync.assert_awaited_once_with()
+
     async def test_post_button_flow(self):
         host = fake_member(100)
         guild = fake_guild(host)

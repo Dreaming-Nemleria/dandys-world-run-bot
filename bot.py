@@ -7,6 +7,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 import emojis
+from cogs.admin import owner_server
 
 load_dotenv()
 
@@ -21,6 +22,12 @@ class RunBot(commands.Bot):
         await self.load_extension("cogs.raid")
         await self.load_extension("cogs.admin")
         await self.tree.sync()
+        server = owner_server()
+        if server:
+            try:
+                await self.tree.sync(guild=server)
+            except discord.HTTPException as e:
+                print(f"[WARNING] Could not add the /admin commands to the owner's server: {e}")
         print("Slash commands synced.")
 
     async def on_ready(self):

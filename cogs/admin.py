@@ -4,15 +4,25 @@ cogs/admin.py - bot owner commands
 Slash commands:
   /admin guilds            - list every server the bot is in (owner only)
   /admin leave <server_id> - leave a server by ID (owner only)
+
+They only show up in the server set as OWNER_SERVER_ID, or in every server if it isn't set.
 """
 
 from __future__ import annotations
+
+import os
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 import config
+
+
+def owner_server() -> discord.Object | None:
+    """The only server that should list these commands, or None for every server."""
+    server_id = os.getenv("OWNER_SERVER_ID", "").strip()
+    return discord.Object(int(server_id)) if server_id.isdecimal() else None
 
 
 async def _is_bot_owner(interaction: discord.Interaction) -> bool:
@@ -78,4 +88,8 @@ class AdminCog(commands.Cog):
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(AdminCog(bot))
+    server = owner_server()
+    if server:
+        await bot.add_cog(AdminCog(bot), guild=server)
+    else:
+        await bot.add_cog(AdminCog(bot))
