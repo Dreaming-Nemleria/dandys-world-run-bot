@@ -99,6 +99,7 @@ python -m unittest discover -s tests
 ## Credits
 
 - Bot made by [Dreaming-Nemleria](https://github.com/Dreaming-Nemleria).
+- Banner, icon and balloon art by `@h_healer.` on Discord.
 - [Dandy's World](https://www.roblox.com/games/16116270224) and its characters, art and emojis belong to Qwelver and BlushCrunch Studio.
 - Toon pictures and card info come from the [Dandy's World Wiki](https://dandys-world-robloxhorror.fandom.com/), shared under [CC BY-SA](https://www.fandom.com/licensing).
 
