@@ -596,6 +596,9 @@ class LifecycleTests(BotTestCase):
                 panel.group = group
                 self.check_panel(panel)
 
+        self.assertEqual("Turbo", cards.search("turb")[0])
+        self.assertIn("Fast Feet", cards.search("feet"))
+
         # Picking from a menu keeps cards from the other menus
         panel.set_deck(["Turbo", "Day Off"])
         panel.group = "Rare"
@@ -623,28 +626,6 @@ class LifecycleTests(BotTestCase):
         # The buttons stop working once the player leaves
         await self.cog.leave(i, run)
         self.assertFalse(await panel.interaction_check(i))
-
-    async def test_cards_command(self):
-        a = fake_member(1)
-        run = await self.start(RunSetup(raid_type="lab", team={"Vee": 1}), a)
-        i = fake_interaction(self.guild, a)
-        command = RaidCog.raid_cards.callback
-        await command(self.cog, i)
-        self.assertIn("Sign up", i.response.send_message.await_args.args[0])
-        await self.cog.signup(i, run, "Vee")
-        await command(self.cog, i, "Day Off", "", "turbo")
-        self.assertEqual(["Day Off", "Turbo"], run.cards[1])
-
-        i.namespace = [("card1", "Day Off"), ("card2", "da")]
-        choices = await self.cog.suggest_cards(i, "da")
-        self.assertNotIn("Day Off", [c.value for c in choices])
-        for typed in ("", "da", "ward", "twisted", "x" * 100):
-            i.namespace = [("card1", typed)]
-            choices = await self.cog.suggest_cards(i, typed)
-            self.assertLessEqual(len(choices), 25)
-            self.assertTrue(all(1 <= len(c.name) <= 100 for c in choices))
-        self.assertEqual("Turbo", cards.search("turb")[0])
-        self.assertIn("Fast Feet", cards.search("feet"))
 
     async def test_voice_channel_problems(self):
         host = fake_member(100)

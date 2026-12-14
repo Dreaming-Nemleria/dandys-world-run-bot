@@ -294,8 +294,7 @@ def build_help_embed() -> discord.Embed:
     embed.add_field(
         name="Lab runs",
         value=(
-            f"After you pick a toon, press **My Cards** to add up to {config.MAX_CARDS} cards.\n"
-            "`/raid cards` suggests cards while you type."
+            f"After you pick a toon, press **My Cards** to add up to {config.MAX_CARDS} cards."
         ),
         inline=False,
     )

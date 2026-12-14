@@ -4,7 +4,6 @@ cogs/raid.py - all raid commands for Dandy's World Run Bot
 Slash commands:
   /raid start   - hosts only, opens the panel for setting up and posting a run
   /raid manage  - hosts only, opens the panel for closing, editing, ending or cancelling a run
-  /raid cards   - pick Lab Cards with suggestions while typing
   /raid list    - show all active runs in this server
   /raid setup   - Manage Server only, host roles, ping role, toons, emojis, casual roles
   /raid help    - explain how everything works
@@ -122,45 +121,6 @@ class RaidCog(commands.Cog):
                 await ManagePanel(self, matches[0]).open(interaction)
                 return
         await RunPicker(self, runs, interaction.guild).open(interaction)
-
-    @raid_group.command(name="cards", description="Set the Lab Cards you're bringing to a lab run")
-    @app_commands.describe(
-        card1="Start typing to see suggestions", card2="Another card",
-        card3="Another card", card4="Another card",
-    )
-    async def raid_cards(
-        self, interaction: discord.Interaction, card1: str = "", card2: str = "",
-        card3: str = "", card4: str = "",
-    ):
-        mine = [
-            r for r in self.runs.get(interaction.guild.id, [])
-            if r.setup.is_lab and r.slot_of(interaction.user.id)
-        ]
-        here = [r for r in mine if r.channel_id == interaction.channel_id]
-        if not mine:
-            await interaction.response.send_message("Sign up for a lab run first.", ephemeral=True)
-            return
-        run = (here or mine)[-1]
-        panel = CardsPanel(self, run, interaction.user.id)
-        typed = [c for c in (card1, card2, card3, card4) if c]
-        if typed:
-            panel.read("\n".join(typed))
-        await panel.open(interaction)
-        if typed:
-            await self.refresh_post(run)
-
-    @raid_cards.autocomplete("card1")
-    @raid_cards.autocomplete("card2")
-    @raid_cards.autocomplete("card3")
-    @raid_cards.autocomplete("card4")
-    async def suggest_cards(
-        self, interaction: discord.Interaction, current: str
-    ) -> list[app_commands.Choice[str]]:
-        picked = {value for _, value in interaction.namespace if value != current}
-        names = [n for n in cards.search(current, 30) if n not in picked][:25]
-        return [
-            app_commands.Choice(name=f"{n}: {cards.short_effect(n)}"[:100], value=n) for n in names
-        ]
 
     @raid_group.command(name="list", description="Show all active runs in this server")
     async def raid_list(self, interaction: discord.Interaction):

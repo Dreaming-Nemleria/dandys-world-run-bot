@@ -38,7 +38,6 @@ If the run is full, press **Join Waitlist** to get a DM when a spot opens.
 |---|---|---|
 | `/raid start` | Post a run | Hosts |
 | `/raid manage` | Manage a run | Hosts |
-| `/raid cards` | Add your lab cards, with suggestions while you type | Everyone |
 | `/raid list` | Show active runs | Everyone |
 | `/raid help` | Show help | Everyone |
 | `/raid setup` | Host roles, ping role, toons, emojis, casual roles | Manage Server |
