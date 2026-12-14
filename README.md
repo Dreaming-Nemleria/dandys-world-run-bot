@@ -1,8 +1,10 @@
-![Balloon clown banner](assets/readme/banner.png)
+<p align="center">
+  <img src="assets/readme/banner.png" alt="Balloon clown banner" width="100%">
+</p>
 
-# Dandy's World Run Bot
+<h1 align="center">Dandy's World Run Bot</h1>
 
-A Discord bot for hosting Dandy's World runs.
+<p align="center">A Discord bot for hosting Dandy's World runs.</p>
 
 - Serious, casual and lab runs
 - All 40 toons, with emojis and art
@@ -86,7 +88,9 @@ Restart the bot after any change.
 python -m unittest discover -s tests
 ```
 
-![Balloon clown with confetti](assets/readme/balloons.png)
+<p align="center">
+  <img src="assets/readme/balloons.png" alt="Balloon clown with confetti" width="70%">
+</p>
 
 ## Credits
 
