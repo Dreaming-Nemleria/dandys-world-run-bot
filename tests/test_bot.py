@@ -41,6 +41,8 @@ def fake_member(member_id, nick=None):
     member.nick = nick
     member.display_name = nick or f"User{member_id}"
     member.voice = None
+    member.bot = False
+    member.top_role = 1
     return member
 
 
@@ -50,6 +52,7 @@ def fake_role(role_id, name):
     role.name = name
     role.mention = f"<@&{role_id}>"
     role.is_default.return_value = role_id == GUILD
+    role.mentionable = False
     role.permissions = discord.Permissions.all()
     return role
 
@@ -82,6 +85,10 @@ def fake_guild(*members):
     guild = MagicMock(spec=discord.Guild)
     guild.id = GUILD
     guild.emojis = []
+    guild.owner_id = 0
+    guild.members = list(members)
+    guild.me.guild_permissions = discord.Permissions.all()
+    guild.me.top_role = 5
     guild.default_role = fake_role(GUILD, "@everyone")
     guild.roles = [guild.default_role]
     guild.get_role.side_effect = lambda i: next((r for r in guild.roles if r.id == i), None)
@@ -101,6 +108,7 @@ def fake_interaction(guild, user):
     interaction.guild = guild
     interaction.user = user
     interaction.channel_id = 7
+    interaction.app_permissions = discord.Permissions.all()
     interaction.channel = MagicMock()
     interaction.channel.send = AsyncMock()
     post = MagicMock(id=555, jump_url="https://discord.com/channels/1/7/555")
@@ -741,6 +749,89 @@ class LifecycleTests(BotTestCase):
         self.assertIsNone(storage.get_ping_role_id(GUILD))
         await panel._set_host_roles(i, [guild.default_role, guild.roles[1]])
         self.assertEqual([7], storage.get_host_role_ids(GUILD))
+
+    async def test_posting_is_stopped_when_it_would_fail_silently(self):
+        host = fake_member(100)
+        guild = fake_guild(host)
+        i = fake_interaction(guild, host)
+        setup = RunSetup(team={"Vee": 1}, voice_channel_id=VOICE, roblox_link=LINK)
+        i.app_permissions = discord.Permissions(send_messages=True)
+        self.assertIn("**View Channel**, **Embed Links**", await self.cog.start_run(i, setup))
+        self.assertEqual("General", guild.voice_channels[0].name)
+
+        i.app_permissions = discord.Permissions(view_channel=True, embed_links=True)
+        setup.ping = True
+        self.assertIn("no role to ping", await self.cog.start_run(i, setup))
+        role = fake_role(7, "Dandy's World")
+        guild.roles.append(role)
+        panel = StartPanel(self.cog, guild, host)
+        panel.setup = setup
+        await panel._post(i)
+        self.assertIn("Mention Everyone", i.edit_original_response.await_args.kwargs["embed"].fields[-1].value)
+        self.assertNotIn(GUILD, self.cog.runs)
+        role.mentionable = True
+        self.assertIsNone(await self.cog.start_run(i, setup))
+
+    async def test_setup_check(self):
+        a = fake_member(1)
+        guild = fake_guild(a)
+        i = fake_interaction(guild, a)
+        panel = SetupPanel(self.cog, guild)
+        await panel.show(i)
+
+        def check():
+            return i.edit_original_response.await_args.kwargs["embed"].fields[0].value
+
+        self.assertEqual(3, check().count("✅"))
+        self.assertIn("optional", check())
+        guild.me.guild_permissions = discord.Permissions(manage_nicknames=True)
+        guild.me.top_role = 1
+        i.app_permissions = discord.Permissions.none()
+        guild.roles.append(fake_role(7, "Dandy's World"))
+        await panel.show(i)
+        self.assertEqual(4, check().count("❌"))
+        self.assertIn("too low to rename 1 member.", check())
+        self.check_panel(panel)
+        guild.me.guild_permissions = i.app_permissions = discord.Permissions(administrator=True)
+        guild.me.top_role = 5
+        await panel.show(i)
+        self.assertEqual(4, check().count("✅"))
+
+    async def test_picking_who_skips_push_to_talk(self):
+        host = fake_member(100)
+        guild = fake_guild(host)
+        mod, helper = fake_role(5, "Mod"), fake_role(6, "Helper")
+        guild.roles += [mod, helper]
+        panel = SetupPanel(self.cog, guild)
+        self.assertEqual([mod], panel._ptt_roles())
+        await panel._set_ptt_roles(fake_interaction(guild, host), [helper])
+        setup = RunSetup(team={"Vee": 1}, voice_channel_id=VOICE)
+        await self.cog.start_run(fake_interaction(guild, host), setup)
+        vc = guild.voice_channels[0]
+        self.assertTrue(vc.overwrites[helper].use_voice_activation)
+        self.assertNotIn(mod, vc.overwrites)
+        await panel._set_ptt_roles(fake_interaction(guild, host), [])
+        self.assertEqual([], panel._ptt_roles())
+
+    async def test_welcome_message(self):
+        guild = fake_guild()
+        everything, none = discord.Permissions.all(), discord.Permissions.none()
+
+        def channel(bot, everyone):
+            c = MagicMock(spec=discord.TextChannel)
+            c.permissions_for.side_effect = lambda who: bot if who is guild.me else everyone
+            return c
+
+        staff, chat = channel(everything, none), channel(everything, everything)
+        guild.system_channel = channel(none, everything)
+        guild.text_channels = [staff, chat]
+        await self.cog.on_guild_join(guild)
+        chat.send.assert_awaited_once()
+        staff.send.assert_not_awaited()
+        self.check_embed(chat.send.await_args.kwargs["embed"])
+        guild.text_channels = [staff]
+        await self.cog.on_guild_join(guild)
+        staff.send.assert_not_awaited()
 
     async def test_a_role_called_host_is_not_enough(self):
         storage.set_casual_roles(GUILD, ["R"])

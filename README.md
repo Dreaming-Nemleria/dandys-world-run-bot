@@ -44,7 +44,7 @@ Players only need the buttons on the post.
 |---|---|---|
 | `/raid start` | Post a run | Hosts |
 | `/raid manage` | Manage a run if you can't find its post | Hosts |
-| `/raid setup` | Host roles, ping role, toons, emojis, casual roles | Manage Server |
+| `/raid setup` | Permission check, host and ping roles, toons, emojis, casual roles | Manage Server |
 
 Hosts are anyone with Manage Server, plus the roles you pick in `/raid setup`.
 
@@ -64,7 +64,7 @@ pip install -r requirements.txt
 python bot.py
 ```
 
-Then run `/raid setup` in your server and pick your host roles.
+Then run `/raid setup` in your server to check its permissions and pick your host roles.
 
 ## Changing things
 
@@ -80,7 +80,7 @@ Restart the bot after any change.
 - **Nicknames don't change:** move the bot's role higher (it can't rename the server owner).
 - **Channel name changes late:** Discord only allows 2 renames every 10 minutes.
 - **Channel is stuck with the run name:** press **Fix Voice Channels** in `/raid setup`.
-- **Bot says it can't use a channel:** give it the permissions it lists in that channel.
+- **Something else doesn't work:** run `/raid setup` and fix anything marked ❌.
 
 ## Tests
 

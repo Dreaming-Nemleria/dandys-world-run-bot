@@ -10,6 +10,7 @@ from collections import defaultdict
 
 import discord
 
+import checks
 import config
 import storage
 
@@ -109,7 +110,7 @@ class VoiceChannels:
         if vc.id not in self.in_use:
             return True
         saved = storage.get_borrowed(guild.id, vc.id) or {"name": vc.name, "voice": {}}
-        staff = [r for r in guild.roles if r.name in config.SERIOUS_PTT_ROLES]
+        staff = checks.ptt_roles(guild, config.SERIOUS_PTT_ROLES)
         roles = {r for r in vc.overwrites if isinstance(r, discord.Role)}
         ok = True
         for role in {guild.default_role, *staff, *roles}:

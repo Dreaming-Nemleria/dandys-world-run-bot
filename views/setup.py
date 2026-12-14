@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+import checks
 import config
 import emojis
 import storage
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from cogs.raid import RaidCog
 
 MAX_CASUAL_ROLES = 25
-MAX_HOST_ROLES = 10
+MAX_ROLES = 10  # host roles, and roles that skip push-to-talk
 
 
 # Forms
@@ -125,6 +126,14 @@ class SetupPanel(Panel):
             description="Changes save right away and apply to the next run.",
             color=config.EMBED_COLOR,
         )
+        here = self.last_interaction.app_permissions if self.last_interaction else None
+        embed.add_field(
+            name="Setup check",
+            value=checks.setup_check(
+                self.guild, here or self.guild.me.guild_permissions, ping_role
+            ),
+            inline=False,
+        )
         embed.add_field(name="Toons", value=f"{offered} offered, {hidden} hidden")
         embed.add_field(
             name="Who can host",
@@ -132,6 +141,11 @@ class SetupPanel(Panel):
             + "".join(f", {r.mention}" for r in host_roles),
         )
         embed.add_field(name="Ping role", value=ping_role.mention if ping_role else "Not found")
+        ptt_roles = self._ptt_roles()
+        embed.add_field(
+            name="Skips push-to-talk",
+            value=", ".join(r.mention for r in ptt_roles[:MAX_ROLES]) or "Nobody",
+        )
         embed.add_field(
             name="Casual roles",
             value=join_capped(storage.get_casual_roles(guild_id), ", "),
@@ -146,12 +160,15 @@ class SetupPanel(Panel):
         ids = storage.get_host_role_ids(self.guild.id)
         return [r for r in self.guild.roles if r.id in ids]
 
+    def _ptt_roles(self) -> list[discord.Role]:
+        return checks.ptt_roles(self.guild, config.SERIOUS_PTT_ROLES)
+
     def build(self) -> None:
         host_menu = discord.ui.RoleSelect(
             placeholder="Roles that can host and manage runs…",
             min_values=0,
-            max_values=MAX_HOST_ROLES,
-            default_values=self._host_roles()[:MAX_HOST_ROLES],
+            max_values=MAX_ROLES,
+            default_values=self._host_roles()[:MAX_ROLES],
             row=0,
         )
         host_menu.callback = lambda i: self._set_host_roles(i, host_menu.values)
@@ -167,9 +184,20 @@ class SetupPanel(Panel):
         role_menu.callback = lambda i: self._set_role(i, role_menu.values)
         self.add_item(role_menu)
 
-        self.button("Toons & Emojis", self._open_toons, style=discord.ButtonStyle.primary, row=2)
-        self.button("Casual Roles", self._open_roles, row=2)
-        self.button("Fix Voice Channels", self._fix_voice, row=2)
+        ptt_menu = discord.ui.RoleSelect(
+            placeholder="Roles that skip push-to-talk…",
+            min_values=0,
+            max_values=MAX_ROLES,
+            default_values=self._ptt_roles()[:MAX_ROLES],
+            row=2,
+        )
+        ptt_menu.callback = lambda i: self._set_ptt_roles(i, ptt_menu.values)
+        self.add_item(ptt_menu)
+
+        self.button("Toons & Emojis", self._open_toons, style=discord.ButtonStyle.primary, row=3)
+        self.button("Casual Roles", self._open_roles, row=3)
+        self.button("Fix Voice Channels", self._fix_voice, row=3)
+        self.button("Check Again", self.show, row=3)
 
     async def _set_host_roles(self, interaction: discord.Interaction, picked: list):
         roles = [r for r in picked if not r.is_default()]
@@ -189,6 +217,11 @@ class SetupPanel(Panel):
             "Ping role saved." if picked
             else f"Ping role reset to the default, **{config.PING_ROLE}**."
         )
+        await self.show(interaction)
+
+    async def _set_ptt_roles(self, interaction: discord.Interaction, picked: list):
+        storage.set_ptt_role_ids(self.guild.id, [r.id for r in picked if not r.is_default()])
+        self.note = "Push-to-talk roles saved. They apply to the next run."
         await self.show(interaction)
 
     async def _open_toons(self, interaction: discord.Interaction):

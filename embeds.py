@@ -191,6 +191,22 @@ def build_cancelled_embed() -> discord.Embed:
     )
 
 
+# Welcome message
+
+def build_welcome_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title="Thanks for adding me!",
+        description=(
+            "1. In **Server Settings > Roles**, drag my role above your members' roles.\n"
+            "2. Type `/raid setup` to check my permissions and pick who can host.\n"
+            "3. Type `/raid start` to post a run."
+        ),
+        color=config.EMBED_COLOR,
+    )
+    embed.set_footer(text="Players only need the buttons on the post.")
+    return embed
+
+
 # Host panels
 
 def build_setup_embed(setup: RunSetup, host_display: str, emojis: dict) -> discord.Embed:

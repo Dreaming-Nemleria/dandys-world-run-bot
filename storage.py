@@ -184,6 +184,15 @@ def set_ping_role_id(guild_id: int, role_id: int | None) -> None:
     _update(guild_id, ping_role_id=role_id)
 
 
+def get_ptt_role_ids(guild_id: int) -> list[int] | None:
+    """Roles that skip push-to-talk, or None if the server never picked any."""
+    return _guild(guild_id).get("ptt_role_ids")
+
+
+def set_ptt_role_ids(guild_id: int, role_ids: list[int]) -> None:
+    _update(guild_id, ptt_role_ids=role_ids)
+
+
 # Voice channels being used by runs, with the name and voice settings to put back
 
 def get_all_borrowed(guild_id: int) -> dict[int, dict]:

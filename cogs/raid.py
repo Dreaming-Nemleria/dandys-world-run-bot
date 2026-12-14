@@ -4,7 +4,7 @@ cogs/raid.py - all raid commands for Dandy's World Run Bot
 Slash commands:
   /raid start   - hosts only, opens the panel for setting up and posting a run
   /raid manage  - hosts only, opens the panel for closing, editing, ending or cancelling a run
-  /raid setup   - Manage Server only, host roles, ping role, toons, emojis, casual roles
+  /raid setup   - Manage Server only, permission check, roles, toons, emojis, casual roles
 
 Hosts = Manage Server permission OR a host role picked in /raid setup.
 
@@ -18,11 +18,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import checks
 import config
 import emojis
 import storage
 import toons
-from embeds import build_join_embed, build_run_embed
+from embeds import build_join_embed, build_run_embed, build_welcome_embed
 from runs import Run, RunSetup
 from text import strip_links
 from views.cards import AddCardsView, CardsPanel
@@ -93,6 +94,15 @@ class RaidCog(commands.Cog):
                 )
             await self.voice.release_leftovers(guild)
 
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild: discord.Guild):
+        channel = checks.welcome_channel(guild)
+        if channel:
+            try:
+                await channel.send(embed=build_welcome_embed())
+            except discord.HTTPException as e:
+                print(f"[WARNING] Could not send a welcome message: {e}")
+
     # Commands
 
     @raid_group.command(name="start", description="Set up and post a run (hosts only)")
@@ -145,13 +155,24 @@ class RaidCog(commands.Cog):
 
     # Starting a run
 
+    def problem(self, interaction: discord.Interaction, setup: RunSetup) -> str | None:
+        """Say why a run can't be posted here yet, or return None if it can."""
+        here = interaction.app_permissions
+        vc = interaction.guild.get_channel(setup.voice_channel_id or 0)
+        return (
+            checks.post_problem(here)
+            or self.voice.problem(vc, interaction.user)
+            or (setup.ping and checks.ping_problem(here, self.ping_role(interaction.guild)))
+            or None
+        )
+
     async def start_run(self, interaction: discord.Interaction, setup: RunSetup) -> str | None:
         """Rename the voice channel and make the signup post. Returns an error message on failure."""
         guild = interaction.guild
-        vc = guild.get_channel(setup.voice_channel_id or 0)
-        problem = self.voice.problem(vc, interaction.user)
+        problem = self.problem(interaction, setup)
         if problem:
             return problem
+        vc = guild.get_channel(setup.voice_channel_id)
         slots = setup.team if setup.uses_toons else storage.get_casual_roles(guild.id)
         run = Run(
             setup=setup,
@@ -184,13 +205,8 @@ class RaidCog(commands.Cog):
         self.runs.setdefault(guild.id, []).append(run)
         setup.save(guild.id, interaction.user.id)
 
-        notes = []
-        if setup.ping and not role:
-            notes.append("I couldn't find a role to ping. Pick one in `/raid setup`.")
         if not voice_ok:
-            notes.append(VOICE_FAILED)
-        if notes:
-            await interaction.followup.send("\n".join(notes), ephemeral=True)
+            await interaction.followup.send(VOICE_FAILED, ephemeral=True)
         return None
 
     # Updating a run

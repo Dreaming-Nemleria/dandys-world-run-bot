@@ -306,11 +306,10 @@ class StartPanel(Panel):
             await self._finish(interaction)
 
     async def _post(self, interaction: discord.Interaction):
-        vc = interaction.guild.get_channel(self.setup.voice_channel_id or 0)
         if self.setup.uses_toons and not self.setup.team:
             self.note = "Pick at least one toon first."
         else:
-            self.note = self.cog.voice.problem(vc, interaction.user) or ""
+            self.note = self.cog.problem(interaction, self.setup) or ""
         if self.note:
             await self.show(interaction)
         elif not self.setup.roblox_link:

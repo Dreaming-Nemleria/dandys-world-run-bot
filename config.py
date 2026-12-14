@@ -17,7 +17,8 @@ ROBLOX_INVITE = ""
 # Hosts can switch it for each run, and the panel remembers their choice.
 VOICE_ACTIVITY = {"serious": False, "casual": True, "lab": True}
 
-# Roles that keep voice activity even when a run is push-to-talk.
+# Roles that keep voice activity even when a run is push-to-talk, until a server picks its own
+# in /raid setup.
 SERIOUS_PTT_ROLES = ["Advisor", "Admin", "Mod"]
 
 # Lab Cards each player can bring into a lab run. The game allows a deck of 4.
