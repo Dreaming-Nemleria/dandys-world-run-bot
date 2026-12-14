@@ -82,3 +82,7 @@ python -m unittest discover -s tests
 - Toon pictures and card info come from the [Dandy's World Wiki](https://dandys-world-robloxhorror.fandom.com/), shared under [CC BY-SA](https://www.fandom.com/licensing).
 
 This is a fan project. It isn't made or approved by the people behind the game.
+
+## License
+
+The code is under the [MIT License](LICENSE). That doesn't cover the pictures, emojis or card text in `assets`, which belong to the people credited above.
