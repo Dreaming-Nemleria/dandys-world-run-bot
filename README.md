@@ -1,8 +1,14 @@
 # Dandy's World Run Bot
 
-A Discord bot for hosting Dandy's World runs. Post a run, people pick their toon, and the bot handles nicknames and the voice channel.
+A Discord bot for hosting Dandy's World runs. Post a run, people pick their toon, and the bot handles the rest.
 
-Works for serious, casual and lab runs.
+- Serious, casual and lab runs
+- All 40 toons, with emojis and art
+- Players type the lab cards they're bringing, so the host can check them quickly
+- Waitlist for full runs
+- Renames a voice channel for the run and changes it back after
+- Voice activity or push-to-talk for each run
+- Only sends real Roblox links, so nobody can use it to send scam links
 
 ## How to use it
 
@@ -40,20 +46,21 @@ Hosts are anyone with Manage Server, plus the roles you pick in `/raid setup`.
 
 ## Running the bot
 
-You need Python 3.12.
+There's no public bot to invite, so you run your own. You need Python 3.12.
 
-1. Make an app in the [Discord Developer Portal](https://discord.com/developers/applications). In the **Bot** tab, copy the token and turn on **Server Members Intent**.
-2. Invite it with the `bot` and `applications.commands` scopes and permissions number `437406736`.
-3. In **Server Settings > Roles**, drag the bot's role above your members' roles.
-4. Copy `.env.example` to `.env` and put your token in it. Don't share this file.
-5. Start it:
+1. Download this repo (**Code > Download ZIP**) and unzip it.
+2. Make an app in the [Discord Developer Portal](https://discord.com/developers/applications). In the **Bot** tab, copy the token and turn on **Server Members Intent**.
+3. Invite it with the `bot` and `applications.commands` scopes and permissions number `437406736`.
+4. In **Server Settings > Roles**, drag the bot's role above your members' roles.
+5. Copy `.env.example` to `.env` and put your token in it. Don't share this file.
+6. Start it:
 
 ```bash
 pip install -r requirements.txt
 python bot.py
 ```
 
-Then run `/raid setup` in your server and pick your host roles.
+Then run `/raid setup` in your server and pick your host roles. The bot is only online while this is running.
 
 ## Changing things
 
