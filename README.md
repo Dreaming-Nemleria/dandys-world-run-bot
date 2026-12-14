@@ -6,6 +6,10 @@
 
 <p align="center">A Discord bot for hosting Dandy's World runs.</p>
 
+<p align="center">
+  <b><a href="https://discord.com/oauth2/authorize?client_id=1478226294306111662">Add it to your server</a></b> or <a href="#running-your-own">run your own</a>.
+</p>
+
 - Serious, casual and lab runs
 - All 40 toons, with emojis and art
 - Players add the lab cards they're bringing, so the host can check them quickly
