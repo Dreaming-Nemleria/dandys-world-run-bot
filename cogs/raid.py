@@ -29,7 +29,7 @@ from text import strip_links
 from views.cards import AddCardsView, CardsPanel
 from views.manage import ManagePanel, RunPicker
 from views.setup import SetupPanel
-from views.signup import JoinLinks, SignupView
+from views.signup import JoinLinks, SignupView, ToonPicker
 from views.start import StartPanel
 from voice import VoiceChannels
 
@@ -173,14 +173,16 @@ class RaidCog(commands.Cog):
         if problem:
             return problem
         vc = guild.get_channel(setup.voice_channel_id)
-        slots = setup.team if setup.uses_toons else storage.get_casual_roles(guild.id)
+        slots = setup.slots if setup.uses_toons else storage.get_casual_roles(guild.id)
+        choices = list(storage.get_roster(guild.id)) if toons.ANY in slots else []
         run = Run(
             setup=setup,
             host_id=interaction.user.id,
             channel_id=interaction.channel_id,
             vc=vc,
             players={slot: [] for slot in slots},
-            emojis=emojis.emoji_map(guild, slots) if setup.uses_toons else {},
+            emojis=emojis.emoji_map(guild, {*slots, *choices}) if setup.uses_toons else {},
+            choices=choices,
         )
         name = _next_channel_name(setup.kind, {c.name for c in guild.voice_channels if c != vc})
         voice_ok = await self.voice.claim(vc, name, setup.voice_activity_on)
@@ -310,30 +312,54 @@ class RaidCog(commands.Cog):
             return
         await ManagePanel(self, run).open(interaction)
 
-    async def signup(self, interaction: discord.Interaction, run: Run, slot: str):
+    async def open_any(self, interaction: discord.Interaction, run: Run):
+        if await self._reply_if_over(interaction, run):
+            return
+        member_id = interaction.user.id
+        if run.can_join(toons.ANY, member_id):
+            await ToonPicker(self, run, member_id).open(interaction)
+            return
+        await interaction.response.send_message(
+            "This run is full. Join the waitlist if you want a heads-up."
+            if run.is_full and not run.slot_of(member_id) else "The Any spots are full right now.",
+            ephemeral=True,
+        )
+
+    async def signup(
+        self, interaction: discord.Interaction, run: Run, slot: str, toon: str | None = None
+    ):
+        """Put a player in a slot. `toon` is the one they chose if they pressed Any Toon."""
         if await self._reply_if_over(interaction, run):
             return
         await interaction.response.defer()
         member = interaction.user
 
         async with run.lock:
-            previous = run.slot_of(member.id)
+            if toon:
+                slot = run.spot_for(toon, member.id)
+            name = toon or slot
+            previous = run.toon_of(member.id)
             problem = None
             if run.ended:
                 problem = "This run is no longer active."
             elif run.closed:
                 problem = "Signups are closed for this run."
-            elif previous == slot:
-                problem = f"You're already signed up as **{slot}**."
+            elif previous == name and run.slot_of(member.id) == slot:
+                problem = f"You're already signed up as **{name}**."
             elif run.is_full and not previous:
                 problem = "This run is full. Join the waitlist if you want a heads-up."
             elif not run.can_join(slot, member.id):
-                problem = f"**{slot}** was just taken. Pick another one."
+                problem = (
+                    "The Any spots just filled up." if slot == toons.ANY
+                    else f"**{slot}** was just taken. Pick another one."
+                )
+            elif toon and not run.can_pick(toon, member.id):
+                problem = f"Someone is already playing **{toon}**. Pick another one."
             if problem:
                 await interaction.followup.send(problem, ephemeral=True)
                 return
 
-            run.add(slot, member)
+            run.add(slot, member, toon)
             auto_closed = run.setup.auto_close and run.is_full
             if auto_closed:
                 run.closed = True
@@ -342,7 +368,7 @@ class RaidCog(commands.Cog):
 
         notes = []
         try:
-            await member.edit(nick=run.nickname(slot, member.id))
+            await member.edit(nick=run.nickname(name, member.id))
         except discord.HTTPException:
             notes.append(
                 "I couldn't update your nickname. Either you own this server, "
@@ -350,16 +376,16 @@ class RaidCog(commands.Cog):
             )
 
         if previous:
-            reply = f"Switched to **{slot}**!"
+            reply = f"Switched to **{name}**!"
         else:
-            reply = f"You've joined the run as **{slot}**! I'm sending you the Roblox link."
+            reply = f"You've joined the run as **{name}**! I'm sending you the Roblox link."
         extra = {}
         if run.setup.is_lab and not run.cards.get(member.id):
             notes.append("Bringing Lab Cards? Add them so the host can see.")
             extra["view"] = AddCardsView(self, run, member.id)
         await interaction.followup.send("\n".join([reply, *notes]), ephemeral=True, **extra)
         if not previous:
-            await self._send_join_card(interaction, run, slot)
+            await self._send_join_card(interaction, run, name)
 
         if auto_closed:
             try:

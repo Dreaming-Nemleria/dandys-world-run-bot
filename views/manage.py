@@ -107,7 +107,7 @@ class ManagePanel(Panel):
                 placeholder="Remove a player…",
                 options=[
                     discord.SelectOption(
-                        label=self.run.names[m], value=str(m), description=self.run.slot_of(m)
+                        label=self.run.names[m], value=str(m), description=self.run.toon_of(m)
                     )
                     for m in ids
                 ],

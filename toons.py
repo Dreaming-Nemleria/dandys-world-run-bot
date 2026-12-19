@@ -31,6 +31,9 @@ LETHAL = ["Dandy", "Dessa", "Dioda", "Dyle"]
 
 PLAYABLE = MAIN + REGULAR + HOLIDAY
 
+# The spot where players choose their own toon. Custom toons can't use this name.
+ANY = "Any Toon"
+
 # Discord allows 25 options per menu, and custom toons share the holiday menu.
 SELECT_LIMIT = 25
 MAX_CUSTOM_TOONS = SELECT_LIMIT - len(HOLIDAY)

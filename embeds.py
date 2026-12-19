@@ -85,10 +85,13 @@ def build_run_embed(run: Run) -> discord.Embed:
         _add_card_field(embed, run)
     if len(run.players) <= BUTTON_LIMIT:
         _add_slot_fields(embed, run)
-        embed.set_footer(text="Click a button below to sign up. Click another one to switch.")
+        text = "Click a button below to sign up. Click another one to switch."
     else:
         _add_list_fields(embed, run)
-        embed.set_footer(text="Pick from a menu below to sign up. Pick again to switch.")
+        text = "Pick from a menu below to sign up. Pick again to switch."
+    if toons.ANY in run.players:
+        text += f" Press {toons.ANY} to choose your own."
+    embed.set_footer(text=text)
     return embed
 
 
@@ -108,8 +111,10 @@ def _add_slot_fields(embed: discord.Embed, run: Run) -> None:
     fields = []
     for slot, members in run.players.items():
         lines = [f"<@{m}>" for m in members]
+        if slot == toons.ANY:
+            lines = [f"<@{m}> {toon_label(run.toon_of(m), run.emojis)}" for m in members]
         if run.setup.uses_toons:
-            slots = run.setup.team[slot]
+            slots = run.setup.slots[slot]
             name = f"{toon_label(slot, run.emojis)} ({len(members)}/{slots})"
             lines += ["—"] * (slots - len(members))
         else:
@@ -125,9 +130,8 @@ def _add_slot_fields(embed: discord.Embed, run: Run) -> None:
 
 def _add_list_fields(embed: discord.Embed, run: Run) -> None:
     signed_up = [
-        f"{toon_label(slot, run.emojis)} — <@{m}>"
-        for slot, members in run.players.items()
-        for m in members
+        f"{toon_label(run.toon_of(m), run.emojis)} — <@{m}>"
+        for m in run.member_ids
     ]
     still_open = [slot for slot in run.players if not run.slot_full(slot)]
     embed.add_field(
@@ -138,11 +142,11 @@ def _add_list_fields(embed: discord.Embed, run: Run) -> None:
 
 # Join card
 
-def build_join_embed(run: Run, slot: str, host: str) -> discord.Embed:
+def build_join_embed(run: Run, toon: str, host: str) -> discord.Embed:
     """What a player gets when they sign up. The Roblox link goes on a button under it."""
     setup = run.setup
     lines = [
-        f"**{'Toon' if setup.uses_toons else 'Role'}:** {toon_label(slot, run.emojis)}",
+        f"**{'Toon' if setup.uses_toons else 'Role'}:** {toon_label(toon, run.emojis)}",
         f"**Host:** {host}  •  {setup.region or 'NA'}",
     ]
     if setup.floor:
@@ -156,11 +160,11 @@ def build_join_embed(run: Run, slot: str, host: str) -> discord.Embed:
         description="\n".join(lines),
         color=config.EMBED_COLOR,
     )
-    art = toons.art_path(slot)
+    art = toons.art_path(toon)
     if art:
         embed.set_image(url=f"attachment://{art.name}")
-    elif slot in run.emojis:
-        embed.set_thumbnail(url=run.emojis[slot].url)
+    elif toon in run.emojis:
+        embed.set_thumbnail(url=run.emojis[toon].url)
     return embed
 
 
@@ -228,11 +232,20 @@ def build_setup_embed(setup: RunSetup, host_display: str, emojis: dict) -> disco
         team = [
             toon_label(n, icons) + (f" ×{s}" if s > 1 else "") for n, s in setup.team.items()
         ]
+        title = "Required toons" if setup.any_spots else "Toons"
+        empty = "None" if setup.any_spots else "None yet. Press **Toons** to pick some."
         embed.add_field(
-            name=f"Toons ({len(team)})  •  {plural(sum(setup.team.values()), 'slot')}",
-            value=join_capped(team, ", ") or "None yet. Press **Toons** to pick some.",
+            name=f"{title} ({len(team)})  •  {plural(sum(setup.team.values()), 'slot')}",
+            value=join_capped(team, ", ") or empty,
             inline=False,
         )
+        if setup.any_spots:
+            embed.add_field(
+                name=f"Any spots ({setup.any_spots})",
+                value="Players choose their own toon. "
+                      f"Duplicates are {'allowed' if setup.duplicates else 'not allowed'}.",
+                inline=False,
+            )
     for name, text in (("Rules", setup.rules), ("Banned", setup.banned)):
         if text:
             embed.add_field(name=name, value=join_capped(text.splitlines(), "\n"), inline=False)

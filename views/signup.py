@@ -1,4 +1,4 @@
-"""views/signup.py — the public buttons and menus on a run's signup post"""
+"""views/signup.py — the public buttons and menus on a run's signup post, and the Any Toon menu"""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING
 
 import discord
 
+import config
 import toons
 from embeds import BUTTON_LIMIT
 from runs import Run
-from views.base import report_error
+from views.base import Panel, report_error
 
 if TYPE_CHECKING:
     from cogs.raid import RaidCog
@@ -23,6 +24,69 @@ class JoinLinks(discord.ui.View):
         if run.setup.roblox_link:
             self.add_item(discord.ui.Button(label="Join on Roblox", url=run.setup.roblox_link))
         self.add_item(discord.ui.Button(label="View Signup Post", url=run.message.jump_url))
+
+
+class ToonPicker(Panel):
+    """The private menu where a player chooses the toon for an Any spot."""
+
+    expired_text = f"This menu timed out. Press **{toons.ANY}** on the signup post to reopen it."
+
+    def __init__(self, cog: RaidCog, run: Run, member_id: int):
+        super().__init__()
+        self.cog = cog
+        self.run = run
+        self.member_id = member_id
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if self.run.ended:
+            await self.close(interaction, "This run is no longer active.")
+            return False
+        return True
+
+    def _available(self) -> list[str]:
+        return [t for t in self.run.choices if self.run.can_pick(t, self.member_id)]
+
+    def embed(self) -> discord.Embed:
+        return discord.Embed(
+            title="Which toon will you play?",
+            description=(
+                "Pick one from a menu below." if self._available() else "Every toon is taken."
+            ),
+            color=config.EMBED_COLOR,
+        )
+
+    def build(self) -> None:
+        for row, (label, names) in enumerate(toons.group(self._available())):
+            self._add_menu(label, names, row)
+
+    def _add_menu(self, label: str, names: list[str], row: int) -> None:
+        run = self.run
+        menu = discord.ui.Select(
+            placeholder=label,
+            options=[
+                discord.SelectOption(
+                    label=n,
+                    emoji=run.emojis.get(n),
+                    description=(
+                        "Required for this run" if n in run.players and not run.slot_full(n)
+                        else None
+                    ),
+                )
+                for n in names
+            ],
+            row=row,
+        )
+
+        async def callback(interaction: discord.Interaction):
+            toon = menu.values[0]
+            await self.cog.signup(interaction, run, toons.ANY, toon)
+            if run.toon_of(self.member_id) == toon:
+                await self.close(interaction, f"You picked **{toon}**.")
+            else:
+                await self.show(interaction)
+
+        menu.callback = callback
+        self.add_item(menu)
 
 
 class SignupView(discord.ui.View):
@@ -46,6 +110,9 @@ class SignupView(discord.ui.View):
     def _add_buttons(self) -> None:
         run = self.run
         for idx, slot in enumerate(run.players):
+            if slot == toons.ANY:
+                self._add_any_button(idx // 5)
+                continue
             emoji = run.emojis.get(slot)
             btn = discord.ui.Button(
                 label=None if emoji else slot,
@@ -61,10 +128,22 @@ class SignupView(discord.ui.View):
             btn.callback = self._button_callback(slot)
             self.add_item(btn)
 
+    def _add_any_button(self, row: int) -> None:
+        """Stays on when the Any spots are full, so players in one can still change their toon."""
+        btn = discord.ui.Button(
+            label=toons.ANY, style=discord.ButtonStyle.success, custom_id="raid_any",
+            disabled=self.run.closed, row=row,
+        )
+        btn.callback = lambda interaction: self.cog.open_any(interaction, self.run)
+        self.add_item(btn)
+
     def _add_menus(self) -> None:
         run = self.run
         uses_toons = run.setup.uses_toons
-        groups = toons.group(run.players) if uses_toons else [("Roles", list(run.players))]
+        slots = [s for s in run.players if s != toons.ANY]
+        groups = toons.group(slots) if uses_toons else [("Roles", slots)]
+        if toons.ANY in run.players:
+            self._add_any_button(3)
         for idx, (label, names) in enumerate(groups):
             options = [
                 discord.SelectOption(

@@ -6,7 +6,8 @@ TOON_SLOTS = {
 }
 
 # Names people see for each type of run. The short keys on the left are saved, so don't change them.
-# Serious and lab runs have set toons. The two casual ones are open, so anyone can pick any role.
+# Serious and lab runs have set toons, and can have Any spots where players choose their own.
+# The two casual ones are open, so anyone can pick any role.
 RUN_TYPES = {
     "serious": "Gardenview",
     "casual": "Gardenview (Open)",

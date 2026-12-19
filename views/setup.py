@@ -58,6 +58,8 @@ def save_toon(guild: discord.Guild, typed: str, slots: str, emoji: str) -> str:
     name = next((n for n in known if n.lower() == typed.lower()), typed)
     if not name:
         return "The toon needs a name."
+    if name.lower() == toons.ANY.lower():
+        return f"**{toons.ANY}** is already used for spots where players choose their own toon."
 
     slots = slots or str(known.get(name, 1))
     if not slots.isdecimal() or not 1 <= int(slots) <= MAX_SLOTS:

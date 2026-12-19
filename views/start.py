@@ -201,9 +201,37 @@ class StartPanel(Panel):
     def _build_toons(self) -> None:
         for row, (label, names) in enumerate(toons.group(self.roster)):
             self._add_toon_menu(label, names, row)
+        self._add_any_menu()
         self.button("Done", self._show_toons(False), style=discord.ButtonStyle.success, row=4)
         self.button("Slots", self._open_slots, row=4, disabled=not self.setup.team)
         self.button("Clear Toons", self._clear, row=4, disabled=not self.setup.team)
+        if self.setup.any_spots:
+            on = self.setup.duplicates
+            self._switch(f"Duplicates: {'On' if on else 'Off'}", on, self._toggle("duplicates"), 4)
+
+    def _add_any_menu(self) -> None:
+        menu = discord.ui.Select(
+            placeholder="Any spots",
+            options=[
+                discord.SelectOption(
+                    label=f"Any spots: {n or 'None'}",
+                    value=str(n),
+                    description=(
+                        "Players choose their own toon" if n else "Only the toons ticked above"
+                    ),
+                    default=n == self.setup.any_spots,
+                )
+                for n in range(MAX_SLOTS + 1)
+            ],
+            row=3,
+        )
+
+        async def callback(interaction: discord.Interaction):
+            self.setup.any_spots = int(menu.values[0])
+            await self.show(interaction)
+
+        menu.callback = callback
+        self.add_item(menu)
 
     def _add_channel_menu(self) -> None:
         picked = self.setup.voice_channel_id
@@ -305,8 +333,14 @@ class StartPanel(Panel):
             await self._finish(interaction)
 
     async def _post(self, interaction: discord.Interaction):
-        if self.setup.uses_toons and not self.setup.team:
-            self.note = "Pick at least one toon first."
+        if self.setup.uses_toons and not self.setup.slots:
+            self.note = "Press **Toons** and pick at least one toon or Any spot first."
+        elif self.setup.uses_toons and self._over_limit():
+            self.note = (
+                f"There are {sum(self.setup.slots.values())} spots but the player limit is "
+                f"{self.setup.max_players}, so required toons could miss out. "
+                "Lower the Any spots or raise the limit."
+            )
         else:
             self.note = self.cog.problem(interaction, self.setup) or ""
         if self.note:
@@ -317,6 +351,14 @@ class StartPanel(Panel):
             )
         else:
             await self._finish(interaction)
+
+    def _over_limit(self) -> bool:
+        """True if Any spots could fill the run before the required toons are taken."""
+        setup = self.setup
+        return bool(
+            setup.any_spots and setup.team and setup.max_players
+            and sum(setup.slots.values()) > setup.max_players
+        )
 
     async def _finish(self, interaction: discord.Interaction):
         # Changing the voice channel can take over 3 seconds, so answer Discord first

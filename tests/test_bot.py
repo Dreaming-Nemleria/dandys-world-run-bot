@@ -25,6 +25,7 @@ from text import find_roblox_link, strip_links
 from views.cards import AddCardsView, CardsForm, CardsPanel
 from views.manage import ManagePanel, RunPicker
 from views.setup import SetupPanel, ToonPanel, save_toon
+from views.signup import ToonPicker
 from views.start import DetailsForm, StartPanel, parse_limit, parse_slots
 from voice import VoiceChannels
 
@@ -370,6 +371,11 @@ class PayloadTests(BotTestCase):
         panel.setup.team = dict(panel.roster)
         panel.picking_toons = True
         self.check_panel(panel)
+        panel.setup.any_spots = 8
+        self.check_panel(panel)
+        self.assertIn("Duplicates: On", [getattr(c, "label", None) for c in panel.children])
+        panel.picking_toons = False
+        self.check_panel(panel)
 
     async def test_start_panel_pick_keeps_other_menus_and_slots(self):
         panel = StartPanel(self.cog, fake_guild(), fake_member(1))
@@ -397,6 +403,9 @@ class PayloadTests(BotTestCase):
             RunSetup(raid_type="lab_casual", **rules),
             RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE[:20]}, **rules),
             RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE}, **rules),
+            RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE[:19]}, any_spots=8, **rules),
+            RunSetup(raid_type="lab", team={n: 8 for n in toons.PLAYABLE}, any_spots=8, **rules),
+            RunSetup(any_spots=8, **rules),
         ]
         longest = sorted(cards.EFFECTS, key=len)[-4:]
         for setup in setups:
@@ -406,7 +415,7 @@ class PayloadTests(BotTestCase):
             member_id = 10**18
             for slot in run.players:
                 for _ in range(8):
-                    run.add(slot, fake_member(member_id))
+                    run.add(slot, fake_member(member_id), "Razzle & Dazzle")
                     run.cards[member_id] = longest if member_id % 2 else []
                     member_id += 1
             run.waitlist = list(range(10**18, 10**18 + 100))
@@ -855,6 +864,91 @@ class LifecycleTests(BotTestCase):
         i = fake_interaction(self.guild, a)
         await self.cog.open_manage(i, run)
         self.assertIn("Manage Server", i.response.send_message.await_args.args[0])
+
+    async def choose(self, run, member, toon):
+        """Press Any Toon, then pick a toon from the menu."""
+        i = fake_interaction(self.guild, member)
+        await self.cog.open_any(i, run)
+        picker = i.response.send_message.await_args.kwargs.get("view")
+        if not picker:
+            return i.response.send_message.await_args.args[0]
+        self.check_view(picker)
+        self.check_embed(picker.embed())
+        menu = next(c for c in picker.children if toon in [o.value for o in c.options])
+        with patch.object(type(menu), "values", [toon]):
+            await menu.callback(i)
+        return replies(i)[0]
+
+    async def test_any_spots(self):
+        a, b, c, d = (fake_member(i) for i in (1, 2, 3, 4))
+        setup = RunSetup(raid_type="lab", team={"Vee": 1}, any_spots=2, roblox_link=LINK)
+        run = await self.start(setup, a, b, c, d)
+        self.assertEqual(3, run.total)
+        self.assertIn(toons.ANY, [x.label for x in run.view.children])
+
+        # An open required toon is filled before an Any spot
+        self.assertIn("**Vee**", await self.choose(run, a, "Vee"))
+        self.assertEqual({"Vee": [1], toons.ANY: []}, run.players)
+
+        self.assertIn("**Cosmo**", await self.choose(run, b, "Cosmo"))
+        b.edit.assert_awaited_with(nick="[Cosmo] User2")
+        card = b.send.await_args.kwargs
+        self.assertIn("Cosmo", card["embed"].description)
+        self.assertEqual("Cosmo.png", card["file"].filename)
+        field = next(f for f in build_run_embed(run).fields if f.name.startswith(toons.ANY))
+        self.assertEqual(f"{toons.ANY} (1/2)", field.name)
+        self.assertIn("Cosmo", field.value)
+
+        # Duplicates are fine by default, and changing toon works while the Any spots are full
+        await self.choose(run, c, "Cosmo")
+        self.assertTrue(run.is_full)
+        self.assertIn("Switched to **Astro**", await self.choose(run, c, "Astro"))
+        self.assertIn("already signed up", await self.choose(run, c, "Astro"))
+        self.assertIn("full", await self.choose(run, d, "Goob"))
+        self.assertIn("full right now", await self.choose(run, a, "Goob"))
+
+        # Leaving frees the required spot, and someone in an Any spot can take it
+        await self.cog.leave(fake_interaction(self.guild, a), run)
+        await self.cog.signup(fake_interaction(self.guild, c), run, "Vee")
+        self.assertEqual({"Vee": [3], toons.ANY: [2]}, run.players)
+        self.assertEqual({2: "Cosmo"}, run.picks)
+        await self.cog.remove_player(self.guild, run, 2)
+        self.assertEqual({}, run.picks)
+
+    async def test_any_spots_stay_held_for_required_toons(self):
+        a, b = fake_member(1), fake_member(2)
+        run = await self.start(RunSetup(team={"Vee": 1}, any_spots=1), a, b)
+        await self.choose(run, a, "Cosmo")
+        self.assertFalse(run.is_full)
+        self.assertIn("Any spots are full", await self.choose(run, b, "Goob"))
+        await self.cog.signup(fake_interaction(self.guild, b), run, "Vee")
+        self.assertTrue(run.is_full)
+
+        panel = StartPanel(self.cog, self.guild, self.guild.get_member(100))
+        panel.setup = RunSetup(team={"Vee": 1}, any_spots=8, max_players=8)
+        i = fake_interaction(self.guild, self.guild.get_member(100))
+        await panel._post(i)
+        note = i.edit_original_response.await_args.kwargs["embed"].fields[-1].value
+        self.assertIn("9 spots but the player limit is 8", note)
+
+    async def test_any_spots_without_duplicates(self):
+        a, b = fake_member(1), fake_member(2)
+        run = await self.start(RunSetup(team={"Shelly": 2}, any_spots=3, duplicates=False), a, b)
+        await self.choose(run, a, "Cosmo")
+        self.assertNotIn("Cosmo", ToonPicker(self.cog, run, 2)._available())
+        self.assertIn("Shelly", ToonPicker(self.cog, run, 2)._available())
+        i = fake_interaction(self.guild, b)
+        await self.cog.signup(i, run, toons.ANY, "Cosmo")  # both had the menu open
+        self.assertIn("already playing **Cosmo**", replies(i)[0])
+        self.assertIsNone(run.slot_of(2))
+
+    def test_any_spots_are_remembered_and_the_name_is_reserved(self):
+        RunSetup(any_spots=6, duplicates=False).save(GUILD, 1)
+        loaded = RunSetup.load(GUILD, 1)
+        self.assertEqual((6, False), (loaded.any_spots, loaded.duplicates))
+        storage.set_last_setup(GUILD, 2, {"raid_type": "lab", "team": {"Vee": 1}})
+        self.assertEqual({"Vee": 1}, RunSetup.load(GUILD, 2).slots)
+        self.assertIn("already used", save_toon(fake_guild(), "any toon", "1", ""))
 
     async def test_open_lab_run(self):
         a, b = fake_member(1), fake_member(2)

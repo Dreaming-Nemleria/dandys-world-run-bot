@@ -11,6 +11,7 @@
 </p>
 
 - Gardenview and Lab runs, with set toons or open to anyone
+- Required toons, plus Any spots where players choose their own toon
 - All 40 toons, with emojis and art
 - Players add the lab cards they're bringing, so the host can check them quickly
 - Waitlist for full runs
@@ -24,7 +25,7 @@
 
 1. Type `/raid start`.
 2. Pick **Gardenview** or **Lab**, then pick a voice channel (**Open** runs let anyone join, with no set toons).
-3. Press **Toons** and tick the ones you want (open runs don't need this).
+3. Press **Toons** and tick the required ones, then pick how many **Any spots** to add (open runs don't need this).
 4. Press **Post Run** and paste your Roblox link.
 5. When you're done, press **Manage** on the post, then **End Run**.
 
@@ -34,7 +35,7 @@ The bot renames the voice channel during the run and changes it back after.
 
 ### Joining
 
-1. Pick a toon on the post and the bot DMs you the Roblox link.
+1. Pick a toon on the post, or press **Any Toon** to choose your own, and the bot DMs you the Roblox link.
 2. For lab runs, press **My Cards** and pick or type up to 4 cards.
 3. Press **Leave Run** if you can't make it.
 

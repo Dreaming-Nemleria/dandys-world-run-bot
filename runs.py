@@ -10,6 +10,7 @@ import discord
 
 import config
 import storage
+import toons
 from text import find_roblox_link, strip_links
 
 # Fields remembered per host. The Roblox link and ping are left out on purpose:
@@ -17,6 +18,7 @@ from text import find_roblox_link, strip_links
 _REMEMBERED = (
     "raid_type", "floor", "team", "auto_close", "max_players",
     "host_name", "region", "rules", "banned", "voice_channel_id", "voice_activity",
+    "any_spots", "duplicates",
 )
 
 # Someone waiting for a spot hears about openings at most this often
@@ -40,6 +42,8 @@ class RunSetup:
     banned: str = ""
     voice_channel_id: int | None = None
     voice_activity: dict[str, bool] = field(default_factory=dict)  # run type -> on or off
+    any_spots: int = 0  # spots where players choose their own toon
+    duplicates: bool = True  # whether an Any spot can repeat a toon someone already has
 
     def __post_init__(self):
         self.voice_activity = {**config.VOICE_ACTIVITY, **self.voice_activity}
@@ -52,6 +56,11 @@ class RunSetup:
     def uses_toons(self) -> bool:
         """Open runs have roles anyone can pick instead of toon slots."""
         return self.raid_type not in ("casual", "lab_casual")
+
+    @property
+    def slots(self) -> dict[str, int]:
+        """The required toons, then the Any spots if there are some."""
+        return self.team | ({toons.ANY: self.any_spots} if self.any_spots else {})
 
     @property
     def is_lab(self) -> bool:
@@ -88,11 +97,13 @@ class Run:
     setup: RunSetup
     host_id: int
     channel_id: int
-    players: dict[str, list[int]]  # toon or open run role -> member IDs
+    players: dict[str, list[int]]  # toon, toons.ANY or open run role -> member IDs
     emojis: dict[str, discord.Emoji] = field(default_factory=dict)
     vc: discord.VoiceChannel | None = None
     message: discord.PartialMessage | None = None
     view: discord.ui.View | None = None
+    choices: list[str] = field(default_factory=list)            # toons offered for Any spots
+    picks: dict[int, str] = field(default_factory=dict)         # member ID -> toon in an Any spot
     waitlist: list[int] = field(default_factory=list)
     told: dict[int, float] = field(default_factory=dict)        # member ID -> last waitlist DM
     cards: dict[int, list[str]] = field(default_factory=dict)   # member ID -> Lab Cards
@@ -120,7 +131,7 @@ class Run:
         """Most players the run can hold, or None for an open run with no limit."""
         limits = []
         if self.setup.uses_toons:
-            limits.append(sum(self.setup.team.values()))
+            limits.append(sum(self.setup.slots.values()))
         if self.setup.max_players:
             limits.append(self.setup.max_players)
         return min(limits) if limits else None
@@ -143,15 +154,34 @@ class Run:
         return next((s for s, members in self.players.items() if member_id in members), None)
 
     def slot_full(self, slot: str) -> bool:
-        return self.setup.uses_toons and len(self.players[slot]) >= self.setup.team[slot]
+        return self.setup.uses_toons and len(self.players[slot]) >= self.setup.slots[slot]
+
+    def toon_of(self, member_id: int) -> str | None:
+        """What the member is playing: their own choice in an Any spot, or the spot itself."""
+        return self.picks.get(member_id) or self.slot_of(member_id)
+
+    def spot_for(self, toon: str, member_id: int) -> str:
+        """Where a chosen toon goes. A required spot comes first, so the Any spots stay free."""
+        if toon in self.players and (not self.slot_full(toon) or self.slot_of(member_id) == toon):
+            return toon
+        return toons.ANY
+
+    def can_pick(self, toon: str, member_id: int) -> bool:
+        """False if someone else has the toon and the host turned duplicates off."""
+        if self.setup.duplicates or self.spot_for(toon, member_id) == toon:
+            return True
+        return all(self.toon_of(m) != toon for m in self.member_ids if m != member_id)
 
     def can_join(self, slot: str, member_id: int) -> bool:
         """True if the member fits in the slot. Switching slots is allowed even in a full run."""
-        if slot not in self.players or self.slot_full(slot):
+        current = self.slot_of(member_id)
+        # Someone in an Any spot can change their toon even when the Any spots are full
+        if slot not in self.players or (self.slot_full(slot) and current != slot):
             return False
-        return not self.is_full or self.slot_of(member_id) is not None
+        return not self.is_full or current is not None
 
-    def add(self, slot: str, member: discord.Member) -> None:
+    def add(self, slot: str, member: discord.Member, toon: str | None = None) -> None:
+        """Put a member in a slot. `toon` is their choice when the slot is an Any spot."""
         current = self.slot_of(member.id)
         if current is None:
             self.nicks[member.id] = member.nick
@@ -159,6 +189,9 @@ class Run:
         else:
             self.players[current].remove(member.id)
         self.players[slot].append(member.id)
+        self.picks.pop(member.id, None)
+        if slot == toons.ANY and toon:
+            self.picks[member.id] = toon
         if member.id in self.waitlist:
             self.waitlist.remove(member.id)
 
@@ -168,6 +201,7 @@ class Run:
         if slot:
             self.players[slot].remove(member_id)
             self.cards.pop(member_id, None)
+            self.picks.pop(member_id, None)
         return slot
 
     def next_to_tell(self) -> int | None:
