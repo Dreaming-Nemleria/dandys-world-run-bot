@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 import emojis
 from cogs.admin import owner_server
+from notify import Notifier
 
 load_dotenv()
 
@@ -17,7 +18,12 @@ intents.members = True
 
 
 class RunBot(commands.Bot):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.notifier = Notifier(self)
+
     async def setup_hook(self):
+        self.notifier.start()
         await emojis.sync_app_emojis(self)
         await self.load_extension("cogs.raid")
         await self.load_extension("cogs.admin")
@@ -32,6 +38,10 @@ class RunBot(commands.Bot):
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id}). Bot is ready.")
+
+    async def close(self):
+        self.notifier.stop()
+        await super().close()
 
 
 bot = RunBot(
