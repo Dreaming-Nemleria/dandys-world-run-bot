@@ -18,7 +18,7 @@ People who can view a run’s signup post can see its roster and submitted Lab C
 
 Active rosters, waitlists, and Lab Cards are kept in memory for the run, not saved by the bot as a run history. The bot saves server preferences, settings needed to restore borrowed voice channels, and each host’s last run setup, keyed to the host’s Discord user ID. The remembered setup does not include the Roblox invite link or the choice to ping a role.
 
-Saved preferences persist across restarts. Removing the bot from a server does not automatically erase them. The bot keeps a previous copy of the settings file, which can contain older settings until it is replaced or removed. The official bot is hosted on DigitalOcean, where its settings and backups are stored. Diagnostic logs, which can contain error details, are kept separately under the host’s system log retention settings.
+Saved preferences persist across restarts. Removing the bot from a server does not automatically erase them. The bot keeps a previous copy of the settings file, which can contain older settings until it is replaced or removed. The official bot is hosted on OVHcloud, where its live settings and backup are stored. Older copies of the settings may also be stored locally. Diagnostic logs, which can contain error details, are kept separately under the host’s system log retention settings.
 
 ## Questions, corrections, and deletion
 
