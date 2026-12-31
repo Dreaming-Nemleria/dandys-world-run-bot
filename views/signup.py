@@ -131,7 +131,7 @@ class SignupView(discord.ui.View):
     def _add_any_button(self, row: int) -> None:
         """Stays on when the Any spots are full, so players in one can still change their toon."""
         btn = discord.ui.Button(
-            label=toons.ANY, style=discord.ButtonStyle.success, custom_id="raid_any",
+            label=toons.ANY, style=discord.ButtonStyle.primary, custom_id="raid_any",
             disabled=self.run.closed, row=row,
         )
         btn.callback = lambda interaction: self.cog.open_any(interaction, self.run)
@@ -187,6 +187,13 @@ class SignupView(discord.ui.View):
         waitlist.callback = lambda interaction: self.cog.join_waitlist(interaction, run)
         manage.callback = lambda interaction: self.cog.open_manage(interaction, run)
         buttons = [leave, waitlist, manage]
+        if run.setup.roblox_link:
+            roblox = discord.ui.Button(
+                label="Join on Roblox", style=discord.ButtonStyle.success,
+                custom_id="raid_roblox", row=4,
+            )
+            roblox.callback = lambda interaction: self.cog.open_roblox(interaction, run)
+            buttons.insert(0, roblox)
         if run.setup.is_lab:
             my_cards = discord.ui.Button(
                 label="My Cards", style=discord.ButtonStyle.success, custom_id="raid_cards", row=4

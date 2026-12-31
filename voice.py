@@ -47,13 +47,13 @@ class VoiceChannels:
 
     # Borrowing and giving back
 
-    async def claim(self, vc: discord.VoiceChannel, name: str, voice_activity: bool) -> bool:
+    async def claim(self, vc: discord.VoiceChannel, name: str, voice_activity: bool, host: discord.Member) -> bool:
         """Rename a channel for a run. Returns False if voice activity couldn't be changed."""
         if not storage.get_borrowed(vc.guild.id, vc.id):
             storage.set_borrowed(vc.guild.id, vc.id, {"name": vc.name, "voice": {}})
         self.in_use.add(vc.id)
         self._start_rename(vc, name)
-        return await self.set_voice_activity(vc, voice_activity)
+        return await self.set_voice_activity(vc, voice_activity, host)
 
     async def release(self, guild: discord.Guild, channel_id: int) -> bool:
         """Put a channel back how it was. Returns False if voice settings couldn't be restored."""
@@ -68,6 +68,18 @@ class VoiceChannels:
             role = guild.get_role(int(role_id))
             if role:
                 ok = await self._apply(vc, role, value) and ok
+        for member_id, value in saved.get("voice_members", {}).items():
+            member = guild.get_member(int(member_id))
+            if member is None:
+                try:
+                    member = await guild.fetch_member(int(member_id))
+                except discord.NotFound:
+                    continue
+                except discord.HTTPException as error:
+                    print(f"[WARNING] Could not look up a member to restore voice settings: {error}")
+                    ok = False
+                    continue
+            ok = await self._apply(vc, member, value) and ok
         self.in_use.discard(channel_id)
         self._start_rename(vc, saved["name"], forget=ok)
         return ok
@@ -104,8 +116,8 @@ class VoiceChannels:
 
     # Voice activity
 
-    async def set_voice_activity(self, vc: discord.VoiceChannel, on: bool) -> bool:
-        """Allow voice activity, or make everyone except the configured roles push to talk."""
+    async def set_voice_activity(self, vc: discord.VoiceChannel, on: bool, host: discord.Member | None) -> bool:
+        """Allow voice activity, or require push-to-talk with host and staff exceptions."""
         guild = vc.guild
         if vc.id not in self.in_use:
             return True
@@ -122,6 +134,17 @@ class VoiceChannels:
             saved["voice"][str(role.id)] = original
             storage.set_borrowed(guild.id, vc.id, saved)
             ok = await self._apply(vc, role, value) and ok
+        if host is not None:
+            members = saved.get("voice_members", {})
+            member_id = str(host.id)
+            current = vc.overwrites_for(host).use_voice_activation
+            original = members.get(member_id, current)
+            value = original if on else True
+            if value != current or member_id in members:
+                members[member_id] = original
+                saved["voice_members"] = members
+                storage.set_borrowed(guild.id, vc.id, saved)
+                ok = await self._apply(vc, host, value) and ok
         return ok
 
     def _voice_value(self, guild, role, original: bool | None, on: bool, is_staff: bool):
@@ -138,12 +161,12 @@ class VoiceChannels:
         # An "allow" on another role would beat push-to-talk for everyone
         return None if original else original
 
-    async def _apply(self, vc: discord.VoiceChannel, role: discord.Role, value) -> bool:
+    async def _apply(self, vc: discord.VoiceChannel, target: discord.Role | discord.Member, value) -> bool:
         # Only this one setting changes, so a private channel stays private
-        overwrite = vc.overwrites_for(role)
+        overwrite = vc.overwrites_for(target)
         overwrite.use_voice_activation = value
         try:
-            await vc.set_permissions(role, overwrite=None if overwrite.is_empty() else overwrite)
+            await vc.set_permissions(target, overwrite=None if overwrite.is_empty() else overwrite)
         except discord.NotFound:
             pass
         except discord.HTTPException as e:

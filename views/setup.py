@@ -198,12 +198,13 @@ class SetupPanel(Panel):
 
         self.button("Toons & Emojis", self._open_toons, style=discord.ButtonStyle.primary, row=3)
         self.button("Open Run Roles", self._open_roles, row=3)
-        self.button("Fix Voice Channels", self._fix_voice, row=3)
+        self.button("Fix Run Channels", self._fix_channels, row=3)
         self.button("Check Again", self.show, row=3)
 
     async def _set_host_roles(self, interaction: discord.Interaction, picked: list):
         roles = [r for r in picked if not r.is_default()]
         storage.set_host_role_ids(self.guild.id, [r.id for r in roles])
+        interaction.client.dispatch("signup_host_roles_update", self.guild)
         self.note = "Host roles saved." if roles else "Only people with Manage Server can host now."
         if len(roles) < len(picked):
             self.note += " I left out @everyone, or the whole server could host."
@@ -233,20 +234,27 @@ class SetupPanel(Panel):
     async def _open_roles(self, interaction: discord.Interaction):
         await interaction.response.send_modal(CasualRolesForm(self))
 
-    async def _fix_voice(self, interaction: discord.Interaction):
+    async def _fix_channels(self, interaction: discord.Interaction):
         await interaction.response.defer()
         restored, failed = await self.cog.voice.release_leftovers(self.guild)
+        chats_restored, chats_failed = await self.cog.signup_chat.reconcile(self.guild)
+        self.note = ""
         if restored:
             self.note = (
                 f"Putting {plural(restored, 'voice channel')} back to normal. "
                 "Discord can make a rename wait up to 10 minutes."
             )
-        elif not failed:
-            self.note = "Every voice channel is already back to normal."
         if failed:
             self.note += (
-                f" Couldn't restore {failed}. Check my **Manage Channels** and **Manage Roles**."
+                f" Couldn't restore {plural(failed, 'voice channel')}."
             )
+        if chats_restored:
+            self.note += f" Restored posting in {plural(chats_restored, 'signup channel')}."
+        if chats_failed:
+            self.note += f" Couldn't restore posting in {plural(chats_failed, 'signup channel')}."
+        if failed or chats_failed:
+            self.note += " Check my **Manage Channels** and **Manage Roles**."
+        self.note = self.note.strip() or "Every finished run's channels are back to normal."
         await self.show(interaction)
 
 

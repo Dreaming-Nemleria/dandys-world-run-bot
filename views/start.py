@@ -186,8 +186,8 @@ class StartPanel(Panel):
         for raid_type, name in config.RUN_TYPES.items():
             self._switch(name, setup.raid_type == raid_type, self._set_type(raid_type), 0)
         self._add_channel_menu()
-        voice = setup.voice_activity_on
-        self._switch(f"Voice Activity: {'On' if voice else 'Off'}", voice, self._toggle_voice, 2)
+        ptt_only = not setup.voice_activity_on
+        self._switch(f"Push-to-Talk Only: {'On' if ptt_only else 'Off'}", ptt_only, self._toggle_voice, 2)
         for name, label in (("ping", "Ping"), ("auto_close", "Auto-close")):
             on = getattr(setup, name)
             self._switch(f"{label}: {'On' if on else 'Off'}", on, self._toggle(name), 2)

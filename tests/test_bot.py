@@ -41,9 +41,16 @@ def fake_member(member_id, nick=None):
     member.id = member_id
     member.nick = nick
     member.display_name = nick or f"User{member_id}"
+    member.name = f"User{member_id}"
+    member.global_name = None
     member.voice = None
     member.bot = False
     member.top_role = 1
+
+    async def edit(*, nick):
+        member.nick = nick
+
+    member.edit.side_effect = edit
     return member
 
 
@@ -92,12 +99,37 @@ def fake_guild(*members):
     guild.me.top_role = 5
     guild.default_role = fake_role(GUILD, "@everyone")
     guild.roles = [guild.default_role]
+    guild.chunked = True
     guild.get_role.side_effect = lambda i: next((r for r in guild.roles if r.id == i), None)
     guild.get_member.side_effect = {m.id: m for m in members}.get
+
+    async def fetch_member(member_id):
+        member = guild.get_member(member_id)
+        if member is None:
+            raise discord.NotFound(MagicMock(status=404), "Unknown member")
+        return member
+
+    guild.fetch_member.side_effect = fetch_member
     vc = fake_voice(guild, VOICE, "General")
+    chat = MagicMock(spec=discord.TextChannel)
+    chat.id, chat.guild = 7, guild
+    chat.overwrites = {}
+    chat.overwrites_for.side_effect = lambda target: discord.PermissionOverwrite.from_pair(
+        *chat.overwrites.get(target, discord.PermissionOverwrite()).pair()
+    )
+    chat.permissions_for.side_effect = lambda member: discord.Permissions(
+        view_channel=True, administrator=member == guild.me,
+    )
+
+    async def edit_chat(*, overwrites):
+        chat.overwrites = overwrites
+
+    chat.edit.side_effect = edit_chat
+    guild.signup_channel = chat
+    guild.fetch_channel.side_effect = {chat.id: chat, vc.id: vc}.__getitem__
     guild.voice_channels = [vc]
     guild.get_channel.side_effect = (
-        lambda i: next((c for c in guild.voice_channels if c.id == i), None)
+        lambda i: chat if i == chat.id else next((c for c in guild.voice_channels if c.id == i), None)
     )
     for m in members:
         m.guild = guild
@@ -110,7 +142,7 @@ def fake_interaction(guild, user):
     interaction.user = user
     interaction.channel_id = 7
     interaction.app_permissions = discord.Permissions.all()
-    interaction.channel = MagicMock()
+    interaction.channel = guild.signup_channel
     interaction.channel.send = AsyncMock()
     post = MagicMock(id=555, jump_url="https://discord.com/channels/1/7/555")
     post.edit = AsyncMock()
@@ -272,12 +304,13 @@ class StorageTests(BotTestCase):
 
     def test_last_setup_is_remembered_without_link_or_ping(self):
         setup = RunSetup(team={"Vee": 2}, ping=True, roblox_link="x", rules="Be nice")
+        self.assertTrue(setup.voice_activity_on)
         setup.toggle_voice_activity()
         setup.save(GUILD, 1)
         loaded = RunSetup.load(GUILD, 1)
         self.assertEqual(({"Vee": 2}, "Be nice"), (loaded.team, loaded.rules))
         self.assertEqual((False, ""), (loaded.ping, loaded.roblox_link))
-        self.assertTrue(loaded.voice_activity_on)
+        self.assertFalse(loaded.voice_activity_on)
         self.assertIn("Bassie", RunSetup.load(GUILD, 2).team)
 
     def test_damaged_settings_never_wipe_other_servers(self):
@@ -409,8 +442,13 @@ class PayloadTests(BotTestCase):
         ]
         longest = sorted(cards.EFFECTS, key=len)[-4:]
         for setup in setups:
+            setup.roblox_link = LINK
+            setup.host_name = "Gin"
             run = await self.start(setup)
-            self.check_embed(build_run_embed(run))
+            embed = build_run_embed(run)
+            self.assertIn(f"Host: <@{run.host_id}>", embed.description)
+            self.assertIn(f"VC: {run.vc.mention}\n**Rules**", embed.description)
+            self.check_embed(embed)
             self.check_view(run.view)
             member_id = 10**18
             for slot in run.players:
@@ -439,6 +477,83 @@ class PayloadTests(BotTestCase):
 # Run lifecycle
 
 class LifecycleTests(BotTestCase):
+    async def test_signup_chat_stays_locked_until_the_last_run_releases_it(self):
+        host, mod, player = (fake_member(i) for i in (41, 42, 43))
+        guild = fake_guild(host, mod, player)
+        channel = guild.signup_channel
+        host_role, player_role = fake_role(51, "Host"), fake_role(52, "Player")
+        host.roles = [host_role]
+        guild.roles.extend([host_role, player_role])
+        storage.set_host_role_ids(GUILD, [host_role.id])
+        channel.permissions_for.side_effect = lambda member: discord.Permissions(
+            view_channel=True, manage_messages=member == mod, administrator=member == guild.me,
+        )
+        overwrite = discord.PermissionOverwrite
+        original = {
+            player_role: overwrite(send_messages=True, view_channel=True),
+            player: overwrite(send_messages=True),
+        }
+        channel.overwrites = dict(original)
+        self.assertIsNone(await self.cog.start_run(
+            fake_interaction(guild, host), RunSetup(team={"Vee": 1}, voice_channel_id=VOICE),
+        ))
+        self.assertFalse(channel.overwrites[guild.default_role].send_messages)
+        self.assertTrue(channel.overwrites[host].send_messages)
+        self.assertTrue(channel.overwrites[mod].send_messages)
+        self.assertFalse(channel.overwrites[player_role].send_messages)
+        self.assertTrue(channel.overwrites[player_role].view_channel)
+        self.assertFalse(channel.overwrites[player].send_messages)
+
+        self.assertTrue(await self.cog.signup_chat.claim(guild, channel.id))
+        await self.cog.finish_run(guild, self.cog.runs[GUILD][0], build_cancelled_embed())
+        self.assertFalse(channel.overwrites[guild.default_role].send_messages)
+        self.assertTrue(await self.cog.signup_chat.release(guild, channel.id))
+        self.assertEqual(original, channel.overwrites)
+        self.assertEqual({}, storage.get_signup_chat_locks(GUILD))
+        await self.renames()
+
+    async def test_signup_chat_updates_moderator_access_and_recovers_after_restart(self):
+        mod = fake_member(42)
+        guild = fake_guild(mod)
+        channel = guild.signup_channel
+        channel.permissions_for.side_effect = lambda member: discord.Permissions(
+            view_channel=True, manage_messages=member == mod, administrator=member == guild.me,
+        )
+        self.assertTrue(await self.cog.signup_chat.claim(guild, channel.id))
+        self.assertTrue(channel.overwrites[mod].send_messages)
+        channel.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=True)
+        await self.cog.signup_chat.reconcile(guild, active_only=True)
+        self.assertNotIn(mod, channel.overwrites)
+
+        await RaidCog(MagicMock(guilds=[guild])).on_ready()
+        self.assertEqual({}, channel.overwrites)
+        self.assertEqual({}, storage.get_signup_chat_locks(GUILD))
+
+    async def test_signup_post_shows_roblox_link_only_to_current_players(self):
+        player, visitor = fake_member(1), fake_member(2)
+        run = await self.start(
+            RunSetup(team={"Vee": 1}, roblox_link=LINK, auto_close=True), player, visitor,
+        )
+        await self.cog.signup(fake_interaction(self.guild, player), run, "Vee")
+        button = next(item for item in run.view.children if item.custom_id == "raid_roblox")
+        self.assertIsNone(button.url)
+        self.assertFalse(button.disabled)
+
+        joined = fake_interaction(self.guild, player)
+        await button.callback(joined)
+        reply = joined.response.send_message.await_args.kwargs
+        self.assertTrue(reply["ephemeral"])
+        self.assertEqual(LINK, reply["view"].children[0].url)
+
+        await self.cog.leave(fake_interaction(self.guild, player), run)
+        for member in (visitor, player):
+            interaction = fake_interaction(self.guild, member)
+            await button.callback(interaction)
+            reply = interaction.response.send_message.await_args
+            self.assertIn("Sign up first", reply.args[0])
+            self.assertTrue(reply.kwargs["ephemeral"])
+            self.assertNotIn("view", reply.kwargs)
+
     async def test_signup_switch_leave(self):
         a = fake_member(1, nick="Ann")
         run = await self.start(RunSetup(team={"Vee": 1, "Shelly": 2}, roblox_link="link"), a)
@@ -511,14 +626,39 @@ class LifecycleTests(BotTestCase):
 
     async def test_dms_off_falls_back_to_private_reply(self):
         a = fake_member(1)
-        a.send.side_effect = discord.Forbidden(MagicMock(status=403), "no")
+        a.send.side_effect = discord.Forbidden(MagicMock(status=403), {"code": 50007})
         run = await self.start(RunSetup(team={"Vee": 1}, roblox_link="link"), a)
         i = fake_interaction(self.guild, a)
         await self.cog.signup(i, run, "Vee")
-        self.assertIn("DMs are off", replies(i)[-1])
+        self.assertIn("couldn't DM you", replies(i)[-1])
         card = i.followup.send.await_args.kwargs
         self.assertTrue(card["ephemeral"])
-        self.assertEqual("Vee.png", card["file"].filename)
+        self.assertNotIn("file", card)
+        self.assertIsNone(card["embed"].image.url)
+        self.assertEqual("Note: Join on Roblox opens the Roblox link.", card["embed"].footer.text)
+
+    async def test_signup_shows_private_link_before_rate_limited_dm(self):
+        a = fake_member(1)
+        run = await self.start(
+            RunSetup(raid_type="lab", team={"Vee": 1}, roblox_link=LINK), a,
+        )
+        i = fake_interaction(self.guild, a)
+
+        async def rate_limited(**kwargs):
+            reply = i.followup.send.await_args.kwargs
+            self.assertTrue(reply["ephemeral"])
+            buttons = {button.label: button.url for button in reply["view"].children}
+            self.assertEqual(LINK, buttons["Join on Roblox"])
+            self.assertIn("Pick Cards", buttons)
+            raise discord.HTTPException(MagicMock(status=429), {"code": 0})
+
+        a.send.side_effect = rate_limited
+        with self.assertLogs("cogs.raid", level="WARNING") as logs:
+            await self.cog.signup(i, run, "Vee")
+
+        self.assertIn("HTTP 429", logs.output[0])
+        self.assertIn("couldn't DM you", replies(i)[-1])
+        self.assertTrue(i.followup.send.await_args.kwargs["ephemeral"])
 
     async def test_join_card(self):
         a = fake_member(1)
@@ -526,24 +666,36 @@ class LifecycleTests(BotTestCase):
             raid_type="lab", team={"Razzle & Dazzle": 1}, roblox_link=LINK, floor="25",
             rules="r\n" * 400, banned="b\n" * 200, host_name="Ann",
         )
+        setup.toggle_voice_activity()
         run = await self.start(setup, a)
         await self.cog.signup(fake_interaction(self.guild, a), run, "Razzle & Dazzle")
         card = a.send.await_args.kwargs
         self.check_embed(card["embed"])
         self.assertEqual("You're in the Lab Run!", card["embed"].title)
-        for text in ("Razzle & Dazzle", "Ann", "25", "Rules", "Banned"):
-            self.assertIn(text, card["embed"].description)
-        self.assertEqual("attachment://RazzleDazzle.png", card["embed"].image.url)
-        self.assertEqual("RazzleDazzle.png", card["file"].filename)
+        description = card["embed"].description
+        icon = run.emojis["Razzle & Dazzle"]
+        self.assertEqual([
+            f"Toon: {icon} Razzle & Dazzle", "Host: Ann  •  NA", f"VC: {run.vc.mention}",
+            "Goal: Floor 25", "Push to Talk", "**Rules**",
+        ], description.splitlines()[:6])
+        self.assertIn("\n**Banned**\n> - b", description)
+        self.assertNotIn("\n\n", description)
+        self.assertIsNone(card["embed"].image.url)
+        self.assertIsNone(card["embed"].thumbnail.url)
+        self.assertNotIn("file", card)
+        self.assertEqual("Note: Join on Roblox opens the Roblox link.", card["embed"].footer.text)
         self.assertEqual([LINK, run.message.jump_url], [b.url for b in card["view"].children])
 
-        # Casual roles have no picture
+        # An open run shows the role without an icon.
         self.cog.runs.clear()
         run = await self.start(RunSetup(raid_type="casual", roblox_link=LINK), a)
         await self.cog.signup(fake_interaction(self.guild, a), run, "Support")
         card = a.send.await_args.kwargs
         self.assertNotIn("file", card)
-        self.assertIn("**Role:** Support", card["embed"].description)
+        self.assertIn("Role: Support", card["embed"].description)
+        self.assertNotIn("Push to Talk", card["embed"].description)
+        run.setup.roblox_link = ""
+        self.assertIsNone(self.cog._join_card(self.guild, run, "Support")["embed"].footer.text)
         self.guild.get_member(100).display_name = "https://evil.example"
         self.assertNotIn("evil", self.cog._join_card(self.guild, run, "Support")["embed"].description)
 
@@ -563,6 +715,56 @@ class LifecycleTests(BotTestCase):
         await self.cog.refresh_post(run)
         self.assertEqual(edits, run.message.edit.await_count)
 
+    async def test_restart_retries_failed_nickname_restore(self):
+        a = fake_member(1, nick="Ann")
+        run = await self.start(RunSetup(team={"Flyte": 1}), a)
+        await self.cog.signup(fake_interaction(self.guild, a), run, "Flyte")
+        self.assertEqual("[Flyte] Ann", a.nick)
+        edit = a.edit.side_effect
+        a.edit.side_effect = discord.Forbidden(MagicMock(status=403), {"code": 50013})
+        with self.assertLogs("cogs.raid", level="WARNING"):
+            await self.cog.finish_run(self.guild, run, build_cancelled_embed())
+        self.assertEqual("Ann", storage.get_run_nicknames(GUILD)["1"]["original"])
+
+        a.edit.side_effect = edit
+        self.cog.bot.guilds = [self.guild]
+        await RaidCog(self.cog.bot).on_ready()
+        self.assertEqual("Ann", a.nick)
+        self.assertEqual({}, storage.get_run_nicknames(GUILD))
+
+    async def test_finish_waits_for_signup_nickname_edit(self):
+        a = fake_member(1)
+        run = await self.start(RunSetup(team={"Flyte": 1}), a)
+        editing = asyncio.Event()
+        resume = asyncio.Event()
+        edit = a.edit.side_effect
+
+        async def slow_edit(*, nick):
+            if nick:
+                editing.set()
+                await resume.wait()
+            await edit(nick=nick)
+
+        a.edit.side_effect = slow_edit
+        signup = asyncio.create_task(self.cog.signup(fake_interaction(self.guild, a), run, "Flyte"))
+        await asyncio.wait_for(editing.wait(), timeout=2)
+        finish = asyncio.create_task(self.cog.finish_run(self.guild, run, build_cancelled_embed()))
+        await asyncio.sleep(0)
+        resume.set()
+        await asyncio.gather(signup, finish)
+        self.assertIsNone(a.nick)
+        self.assertEqual({}, storage.get_run_nicknames(GUILD))
+
+    async def test_finish_preserves_a_nickname_changed_after_signup(self):
+        a = fake_member(1, nick="Ann")
+        run = await self.start(RunSetup(team={"Flyte": 1}), a)
+        await self.cog.signup(fake_interaction(self.guild, a), run, "Flyte")
+        a.nick = "New nickname"
+        await self.cog.finish_run(self.guild, run, build_cancelled_embed())
+        self.assertEqual("New nickname", a.nick)
+        a.edit.assert_awaited_once()
+        self.assertEqual({}, storage.get_run_nicknames(GUILD))
+
     async def test_kick_works_after_member_left_server(self):
         a = fake_member(1)
         run = await self.start(RunSetup(team={"Vee": 1}, roblox_link="l"), a)
@@ -573,7 +775,7 @@ class LifecycleTests(BotTestCase):
 
     async def test_lab_cards(self):
         a, b = fake_member(1), fake_member(2)
-        run = await self.start(RunSetup(raid_type="lab", team={"Bassie": 1, "Vee": 1}), a, b)
+        run = await self.start(RunSetup(raid_type="lab", team={"Bassie": 1, "Vee": 1}, any_spots=1), a, b)
         ia, ib = fake_interaction(self.guild, a), fake_interaction(self.guild, b)
         self.assertEqual("Lab Run", self.vc.name)
 
@@ -589,10 +791,13 @@ class LifecycleTests(BotTestCase):
         form.typed._value = "day of, zzz"
         await form.on_submit(ia)
         self.assertEqual({1: ["Day Off", "zzz"]}, run.cards)
-        self.assertEqual("<@1>: Day Off, zzz", build_run_embed(run).fields[0].value)
+        self.assertEqual(f"{run.emojis['Bassie']} <@1>: Day Off, zzz", build_run_embed(run).fields[0].value)
         summary = build_manage_embed(run).description
         self.assertIn("**Day Off**: One fewer Twisted", summary)
         self.assertIn("No cards added: <@2>", summary)
+
+        await self.cog.signup(ia, run, toons.ANY, "Astro")
+        self.assertEqual(f"{run.emojis['Astro']} <@1>: Day Off, zzz", build_run_embed(run).fields[0].value)
 
         await self.cog.leave(ia, run)
         self.assertEqual({}, run.cards)
@@ -668,6 +873,8 @@ class LifecycleTests(BotTestCase):
         await self.renames()
         self.assertEqual("General", guild.voice_channels[0].name)
         self.assertEqual(set(), self.cog.voice.in_use)
+        self.assertEqual({}, guild.signup_channel.overwrites)
+        self.assertEqual({}, storage.get_signup_chat_locks(GUILD))
 
     async def test_voice_activity_keeps_a_private_channel_private(self):
         host = fake_member(100)
@@ -679,19 +886,24 @@ class LifecycleTests(BotTestCase):
         before = {
             everyone: Overwrite(view_channel=False),
             vip: Overwrite(view_channel=True, use_voice_activation=True),
+            host: Overwrite(speak=True, use_voice_activation=False),
         }
         vc.overwrites = dict(before)
-        setup = RunSetup(team={"Vee": 1}, voice_channel_id=VOICE)
+        setup = RunSetup(team={"Vee": 1}, voice_channel_id=VOICE, floor="25")
+        setup.toggle_voice_activity()
         await self.cog.start_run(fake_interaction(guild, host), setup)
         run = self.cog.runs[GUILD][0]
         self.assertEqual(Overwrite(view_channel=False, use_voice_activation=False), vc.overwrites[everyone])
         self.assertEqual(Overwrite(view_channel=True), vc.overwrites[vip])
         self.assertTrue(vc.overwrites[mod].use_voice_activation)
-        self.assertIn("Push to talk", build_run_embed(run).description)
+        self.assertEqual(Overwrite(speak=True, use_voice_activation=True), vc.overwrites[host])
+        description = build_run_embed(run).description
+        self.assertNotIn("Floor 25", description.splitlines()[0])
+        self.assertIn(f"VC: {vc.mention}\nGoal: Floor 25\nPush to Talk\n**Rules**", description)
 
         self.assertEqual("", await self.cog.toggle_voice_activity(run))
         self.assertEqual(before, vc.overwrites)
-        self.assertIn("Voice activity on", build_run_embed(run).description)
+        self.assertIn(f"VC: {vc.mention}\nGoal: Floor 25\n**Rules**", build_run_embed(run).description)
         await self.cog.toggle_voice_activity(run)
         await self.cog.finish_run(guild, run, build_cancelled_embed())
         await self.renames()
@@ -760,6 +972,55 @@ class LifecycleTests(BotTestCase):
         await panel._set_host_roles(i, [guild.default_role, guild.roles[1]])
         self.assertEqual([7], storage.get_host_role_ids(GUILD))
 
+    async def test_opening_ping_disables_ping_for_players_for_fifteen_minutes(self):
+        host = fake_member(100)
+        host.guild_permissions = discord.Permissions(manage_guild=True)
+        guild = fake_guild(host)
+        role = fake_role(7, "Dandy's World")
+        role.mentionable = True
+        guild.roles.append(role)
+        i = fake_interaction(guild, host)
+        with patch("cogs.raid.time.time", return_value=10_000):
+            await self.cog.start_run(i, RunSetup(team={"Vee": 1}, ping=True, voice_channel_id=VOICE))
+        run = self.cog.runs[GUILD][0]
+        panel = ManagePanel(self.cog, run)
+        for now, disabled in ((10_000, True), (10_899, True), (10_900, False)):
+            with patch("cogs.raid.time.time", return_value=now):
+                await panel.open(i)
+            button = next(item for item in panel.children if item.label == "Ping for Players")
+            self.assertEqual(disabled, button.disabled)
+        i.channel.send.assert_not_awaited()
+
+    async def test_skipped_opening_ping_allows_one_immediate_request(self):
+        run = await self.start(RunSetup(team={"Vee": 1}))
+        host = self.post.user
+        host.guild_permissions = discord.Permissions(manage_guild=True)
+        role = fake_role(7, "Dandy's World")
+        role.mentionable = True
+        self.guild.roles.append(role)
+        panel = ManagePanel(self.cog, run)
+        await panel.open(self.post)
+        button = next(item for item in panel.children if item.label == "Ping for Players")
+        self.assertFalse(button.disabled)
+
+        with patch("cogs.raid.time.time", return_value=10_000):
+            await asyncio.gather(button.callback(self.post), button.callback(self.post))
+        self.post.channel.send.assert_awaited_once()
+        mention = self.post.channel.send.await_args.kwargs["allowed_mentions"].to_dict()
+        self.assertEqual([7], mention["roles"])
+        self.assertEqual([], mention["parse"])
+        self.assertIn(run.message.jump_url, self.post.channel.send.await_args.args[0])
+        with patch("cogs.raid.time.time", return_value=10_899):
+            fresh_cog = RaidCog(self.cog.bot)
+            self.assertIn("recently", await fresh_cog.ping_for_players(self.post, run))
+        other_host = fake_member(101)
+        other_host.guild_permissions = discord.Permissions(manage_guild=True)
+        self.assertIn("Only this run's host", await self.cog.ping_for_players(
+            fake_interaction(self.guild, other_host), run,
+        ))
+        run.closed = True
+        self.assertIn("signups are open", await self.cog.ping_for_players(self.post, run))
+
     async def test_posting_is_stopped_when_it_would_fail_silently(self):
         host = fake_member(100)
         guild = fake_guild(host)
@@ -780,6 +1041,9 @@ class LifecycleTests(BotTestCase):
         self.assertIn("Mention Everyone", i.edit_original_response.await_args.kwargs["embed"].fields[-1].value)
         self.assertNotIn(GUILD, self.cog.runs)
         role.mentionable = True
+        self.assertIn("Manage Roles", await self.cog.start_run(i, setup))
+        i.app_permissions.manage_roles = True
+        i.app_permissions.manage_channels = True
         self.assertIsNone(await self.cog.start_run(i, setup))
 
     async def test_setup_check(self):
@@ -816,6 +1080,7 @@ class LifecycleTests(BotTestCase):
         self.assertEqual([mod], panel._ptt_roles())
         await panel._set_ptt_roles(fake_interaction(guild, host), [helper])
         setup = RunSetup(team={"Vee": 1}, voice_channel_id=VOICE)
+        setup.toggle_voice_activity()
         await self.cog.start_run(fake_interaction(guild, host), setup)
         vc = guild.voice_channels[0]
         self.assertTrue(vc.overwrites[helper].use_voice_activation)
@@ -894,7 +1159,7 @@ class LifecycleTests(BotTestCase):
         b.edit.assert_awaited_with(nick="[Cosmo] User2")
         card = b.send.await_args.kwargs
         self.assertIn("Cosmo", card["embed"].description)
-        self.assertEqual("Cosmo.png", card["file"].filename)
+        self.assertNotIn("file", card)
         field = next(f for f in build_run_embed(run).fields if f.name.startswith(toons.ANY))
         self.assertEqual(f"{toons.ANY} (1/2)", field.name)
         self.assertIn("Cosmo", field.value)
@@ -962,7 +1227,7 @@ class LifecycleTests(BotTestCase):
         run.cards[1] = [next(iter(cards.EFFECTS))]
         embed = build_run_embed(run)
         self.check_embed(embed)
-        self.assertIn("<@1>", next(f.value for f in embed.fields if f.name == "Lab Cards"))
+        self.assertEqual(f"<@1>: {run.cards[1][0]}", next(f.value for f in embed.fields if f.name == "Lab Cards"))
         self.assertIn("Lab (Open) Run (2)", embed.description)
 
     def test_saved_runs_from_before_open_lab_still_load(self):

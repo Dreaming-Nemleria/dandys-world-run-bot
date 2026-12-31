@@ -107,10 +107,10 @@ class Run:
     waitlist: list[int] = field(default_factory=list)
     told: dict[int, float] = field(default_factory=dict)        # member ID -> last waitlist DM
     cards: dict[int, list[str]] = field(default_factory=dict)   # member ID -> Lab Cards
-    nicks: dict[int, str | None] = field(default_factory=dict)  # member ID -> nickname to restore
     names: dict[int, str] = field(default_factory=dict)         # member ID -> display name at signup
     closed: bool = False
     ended: bool = False
+    chat_restore_failed: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)       # guards signups
     post_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # keeps post edits in order
 
@@ -184,7 +184,6 @@ class Run:
         """Put a member in a slot. `toon` is their choice when the slot is an Any spot."""
         current = self.slot_of(member.id)
         if current is None:
-            self.nicks[member.id] = member.nick
             self.names[member.id] = member.display_name
         else:
             self.players[current].remove(member.id)

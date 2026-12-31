@@ -60,21 +60,26 @@ def _header(run: Run) -> str:
 
 
 def _voice_label(setup: RunSetup) -> str:
-    return "Voice activity on" if setup.voice_activity_on else "Push to talk"
+    return "Push-to-Talk Only: Off" if setup.voice_activity_on else "Push-to-Talk Only: On"
+
+
+def _run_voice_lines(run: Run) -> list[str]:
+    lines = [f"VC: {run.vc.mention}"]
+    if run.setup.floor:
+        lines.append(f"Goal: Floor {run.setup.floor}")
+    if not run.setup.voice_activity_on:
+        lines.append("Push to Talk")
+    return lines
 
 
 # Signup post
 
 def build_run_embed(run: Run) -> discord.Embed:
     setup = run.setup
-    header = _header(run)
-    if setup.floor:
-        header += f"  •  Floor {setup.floor}"
     desc_lines = [
-        header,
-        f"Host: {run.host}  •  {setup.region or 'NA'}",
-        f"VC: {run.vc.mention}  •  {_voice_label(setup)}",
-        "",
+        _header(run),
+        f"Host: <@{run.host_id}>  •  {setup.region or 'NA'}",
+        *_run_voice_lines(run),
         f"**Rules**\n{_format_section_lines(setup.rules, 'No specific rules listed.')}",
         f"**Banned**\n{_format_section_lines(setup.banned, 'Nothing listed.')}",
     ]
@@ -97,7 +102,13 @@ def build_run_embed(run: Run) -> discord.Embed:
 
 def _add_card_field(embed: discord.Embed, run: Run) -> None:
     """One line per player, so the host can see at a glance who brings what."""
-    lines = [f"<@{m}>: {', '.join(run.cards[m])}" for m in run.member_ids if run.cards.get(m)]
+    lines = []
+    for member_id in run.member_ids:
+        deck = run.cards.get(member_id)
+        if deck:
+            icon = run.emojis.get(run.toon_of(member_id))
+            prefix = f"{icon} " if icon else ""
+            lines.append(f"{prefix}<@{member_id}>: {', '.join(deck)}")
     # Leave at least half of what's left for the players
     limit = min(FIELD_LIMIT, (EMBED_LIMIT - 100 - len(embed)) // 3)
     embed.add_field(
@@ -145,26 +156,23 @@ def _add_list_fields(embed: discord.Embed, run: Run) -> None:
 def build_join_embed(run: Run, toon: str, host: str) -> discord.Embed:
     """What a player gets when they sign up. The Roblox link goes on a button under it."""
     setup = run.setup
+    icon = run.emojis.get(toon)
+    choice = f"{icon} {toon}" if icon else toon
     lines = [
-        f"**{'Toon' if setup.uses_toons else 'Role'}:** {toon_label(toon, run.emojis)}",
-        f"**Host:** {host}  •  {setup.region or 'NA'}",
+        f"{'Toon' if setup.uses_toons else 'Role'}: {choice}",
+        f"Host: {host}  •  {setup.region or 'NA'}",
+        *_run_voice_lines(run),
     ]
-    if setup.floor:
-        lines.append(f"**Floor:** {setup.floor}")
-    lines.append(f"**Voice:** {run.vc.mention}  •  {_voice_label(setup)}")
     for name, text in (("Rules", setup.rules), ("Banned", setup.banned)):
         if text:
-            lines += ["", f"**{name}**", _format_section_lines(text, "")]
+            lines += [f"**{name}**", _format_section_lines(text, "")]
     embed = discord.Embed(
         title=f"You're in the {setup.kind} Run!",
         description="\n".join(lines),
         color=config.EMBED_COLOR,
     )
-    art = toons.art_path(toon)
-    if art:
-        embed.set_image(url=f"attachment://{art.name}")
-    elif toon in run.emojis:
-        embed.set_thumbnail(url=run.emojis[toon].url)
+    if setup.roblox_link:
+        embed.set_footer(text="Note: Join on Roblox opens the Roblox link.")
     return embed
 
 

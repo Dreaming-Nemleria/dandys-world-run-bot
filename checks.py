@@ -22,6 +22,13 @@ def post_problem(here: discord.Permissions) -> str:
     return f"I can't keep a post updated in this channel. Give me {missing} here." if missing else ""
 
 
+def signup_chat_problem(channel, here: discord.Permissions) -> str:
+    if not isinstance(channel, discord.TextChannel):
+        return "Start the run in a server text channel so I can lock signup chat."
+    missing = _missing(here, manage_channels="Manage Channels", manage_roles="Manage Roles")
+    return f"I can't lock signup chat. Give me {missing} here." if missing else ""
+
+
 def ping_problem(here: discord.Permissions, role: discord.Role | None) -> str:
     """Say why a run ping wouldn't reach anyone, or return an empty string."""
     if not role:

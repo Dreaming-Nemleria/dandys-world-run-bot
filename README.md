@@ -31,13 +31,18 @@
 
 The bot renames the voice channel during the run and changes it back after.
 
-**Manage** is also where you close signups, edit the info, remove someone, or turn voice activity on or off.
+While a run is active, only configured hosts and people with **Manage Messages** can type in its signup text channel. Players can still use the signup buttons. The bot needs **Manage Channels** and **Manage Roles** there to lock and reopen chat.
+
+**Manage** is also where you close signups, edit the info, remove someone, or turn **Push-to-Talk Only** on or off. It starts off for new setups. The run host and roles exempted in `/raid setup` can still use an open mic when it’s on.
+
+If signups are open and spots remain, the run host can press **Manage → Ping for Players** to notify the configured run role and link back to the signup post. The button is available immediately if the role is off cooldown and the host skipped the opening ping. An opening ping or a **Ping for Players** request starts a 15-minute cooldown for that role across runs in the same server. Reopen **Manage** when the cooldown ends to refresh the button.
 
 ### Joining
 
-1. Pick a toon on the post, or press **Any Toon** to choose your own, and the bot DMs you the Roblox link.
-2. For lab runs, press **My Cards** and pick or type up to 4 cards.
-3. Press **Leave Run** if you can't make it.
+1. Pick a toon on the post, or press **Any Toon** to choose your own. The Roblox link is in your private signup confirmation, and the bot also tries to DM it to you.
+2. To get the link again, press **Join on Roblox** on the signup post.
+3. For lab runs, press **My Cards** and pick or type up to 4 cards.
+4. Press **Leave Run** if you can't make it.
 
 If the run is full, press **Join Waitlist** to get a DM when a spot opens.
 
@@ -84,7 +89,7 @@ Restart the bot after any change.
 - **Bot is offline:** `python bot.py` has to be running.
 - **Nicknames don't change:** move the bot's role higher (it can't rename the server owner).
 - **Channel name changes late:** Discord only allows 2 renames every 10 minutes.
-- **Channel is stuck with the run name:** press **Fix Voice Channels** in `/raid setup`.
+- If a finished run's voice channel still has its run name or signup chat stays locked, press **Fix Run Channels** in `/raid setup`.
 - **Something else doesn't work:** run `/raid setup` and fix anything marked ❌.
 
 ## Tests

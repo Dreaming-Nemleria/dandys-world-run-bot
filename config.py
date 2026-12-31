@@ -25,7 +25,7 @@ ROBLOX_INVITE = ""
 
 # Whether voice activity starts on for each type of run. Off means push-to-talk.
 # Hosts can switch it for each run, and the panel remembers their choice.
-VOICE_ACTIVITY = {"serious": False, "casual": True, "lab": True, "lab_casual": True}
+VOICE_ACTIVITY = dict.fromkeys(RUN_TYPES, True)
 
 # Roles that keep voice activity even when a run is push-to-talk, until a server picks its own
 # in /raid setup.

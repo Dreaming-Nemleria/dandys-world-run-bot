@@ -14,6 +14,12 @@ and the Manage button on a post always acts on that run.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import math
+import time
+from weakref import WeakValueDictionary
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -25,6 +31,7 @@ import storage
 import toons
 from embeds import build_join_embed, build_run_embed, build_welcome_embed
 from runs import Run, RunSetup
+from signup_chat import LOCK_FAILED, SignupChat
 from text import strip_links
 from views.cards import AddCardsView, CardsPanel
 from views.manage import ManagePanel, RunPicker
@@ -32,6 +39,10 @@ from views.setup import SetupPanel
 from views.signup import JoinLinks, SignupView, ToonPicker
 from views.start import StartPanel
 from voice import VoiceChannels
+
+
+log = logging.getLogger(__name__)
+RUN_PING_COOLDOWN = 15 * 60
 
 
 # Permission checks
@@ -55,7 +66,7 @@ HOSTS_ONLY = (
 
 
 VOICE_FAILED = (
-    "I couldn't change voice activity for this channel. "
+    "I couldn't change Push-to-Talk Only for this channel. "
     "Check that I have **Manage Roles** and **Use Voice Activity** there."
 )
 
@@ -77,7 +88,10 @@ class RaidCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.runs: dict[int, list[Run]] = {}  # guild ID -> active runs, oldest first
+        self.nickname_locks = WeakValueDictionary()
+        self.ping_locks = WeakValueDictionary()
         self.voice = VoiceChannels()
+        self.signup_chat = SignupChat()
 
     raid_group = app_commands.Group(
         name="raid", description="Dandy's World run commands", guild_only=True
@@ -93,6 +107,9 @@ class RaidCog(commands.Cog):
                     guild.id, [r.id for r in guild.roles if r.name in config.ADMIN_ROLES]
                 )
             await self.voice.release_leftovers(guild)
+            await self.signup_chat.reconcile(guild)
+            for member_id in storage.get_run_nicknames(guild.id):
+                await self._restore_nick(guild, int(member_id))
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild):
@@ -102,6 +119,33 @@ class RaidCog(commands.Cog):
                 await channel.send(embed=build_welcome_embed())
             except discord.HTTPException as e:
                 print(f"[WARNING] Could not send a welcome message: {e}")
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        await self.signup_chat.reconcile(member.guild, active_only=True)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member):
+        if before.roles != after.roles:
+            await self.signup_chat.reconcile(after.guild, active_only=True)
+
+    @commands.Cog.listener()
+    async def on_guild_role_update(self, before: discord.Role, after: discord.Role):
+        if before.permissions != after.permissions:
+            await self.signup_chat.reconcile(after.guild, active_only=True)
+
+    @commands.Cog.listener()
+    async def on_guild_role_delete(self, role: discord.Role):
+        await self.signup_chat.reconcile(role.guild, active_only=True)
+
+    @commands.Cog.listener()
+    async def on_signup_host_roles_update(self, guild: discord.Guild):
+        await self.signup_chat.reconcile(guild, active_only=True)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after):
+        if self.signup_chat.active[after.id] and before.overwrites != after.overwrites:
+            await self.signup_chat.reconcile(after.guild, active_only=True, channel_id=after.id)
 
     # Commands
 
@@ -149,9 +193,45 @@ class RaidCog(commands.Cog):
 
     def ping_role(self, guild: discord.Guild) -> discord.Role | None:
         role = guild.get_role(storage.get_ping_role_id(guild.id) or 0)
-        return role or discord.utils.find(
+        if role is not None and role.id != guild.id:
+            return role
+        return discord.utils.find(
             lambda r: r.name.lower() == config.PING_ROLE.lower(), guild.roles
         )
+
+    def _ping_lock(self, guild_id: int) -> asyncio.Lock:
+        return self.ping_locks.setdefault(guild_id, asyncio.Lock())
+
+    def ping_wait_until(self, guild: discord.Guild, role: discord.Role) -> int | None:
+        ready_at = storage.get_run_ping_time(guild.id, role.id) + RUN_PING_COOLDOWN
+        return ready_at if ready_at > time.time() else None
+
+    async def ping_for_players(self, interaction: discord.Interaction, run: Run) -> str:
+        if interaction.user.id != run.host_id or not _can_host(interaction):
+            return "Only this run's host can request another ping."
+        guild = interaction.guild
+        async with self._ping_lock(guild.id), run.lock:
+            if run.ended or run.closed or run.is_full:
+                return "Another ping is only available while signups are open and spots remain."
+            channel = guild.get_channel(run.channel_id)
+            if channel is None:
+                return "I can't find the signup channel."
+            role = self.ping_role(guild)
+            problem = checks.ping_problem(channel.permissions_for(guild.me), role)
+            if problem:
+                return problem
+            ready_at = self.ping_wait_until(guild, role)
+            if ready_at:
+                return f"That role was pinged recently. Try again <t:{ready_at}:R>."
+            try:
+                await channel.send(
+                    f"{role.mention} More players needed! Sign up here: {run.message.jump_url}",
+                    allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[role]),
+                )
+            except discord.HTTPException:
+                return "I couldn't send the ping. Check my permissions in the signup channel."
+            storage.set_run_ping_time(guild.id, role.id, math.ceil(time.time()))
+            return "Ping sent in the signup channel."
 
     # Starting a run
 
@@ -163,6 +243,7 @@ class RaidCog(commands.Cog):
             checks.post_problem(here)
             or self.voice.problem(vc, interaction.user)
             or (setup.ping and checks.ping_problem(here, self.ping_role(interaction.guild)))
+            or checks.signup_chat_problem(interaction.channel, here)
             or None
         )
 
@@ -185,22 +266,29 @@ class RaidCog(commands.Cog):
             choices=choices,
         )
         name = _next_channel_name(setup.kind, {c.name for c in guild.voice_channels if c != vc})
-        voice_ok = await self.voice.claim(vc, name, setup.voice_activity_on)
-
         role = self.ping_role(guild) if setup.ping else None
         run.view = SignupView(self, run)
+        if not await self.signup_chat.claim(guild, run.channel_id):
+            return LOCK_FAILED
         try:
-            post = await interaction.followup.send(
-                content=f"{role.mention} — A run is open, sign up below!" if role else None,
-                embed=build_run_embed(run),
-                view=run.view,
-                allowed_mentions=discord.AllowedMentions(
-                    everyone=False, users=False, roles=[role] if role else False
-                ),
-                wait=True,
-            )
+            voice_ok = await self.voice.claim(vc, name, setup.voice_activity_on, interaction.user)
+            async with self._ping_lock(guild.id):
+                post = await interaction.followup.send(
+                    content=f"{role.mention} — A run is open, sign up below!" if role else None,
+                    embed=build_run_embed(run),
+                    view=run.view,
+                    allowed_mentions=discord.AllowedMentions(
+                        everyone=False, users=False, roles=[role] if role else False
+                    ),
+                    wait=True,
+                )
+                if role:
+                    storage.set_run_ping_time(guild.id, role.id, math.ceil(time.time()))
         except Exception:
-            await self.voice.release(guild, vc.id)
+            try:
+                await self.voice.release(guild, vc.id)
+            finally:
+                await self.signup_chat.release(guild, run.channel_id)
             raise
         # A partial message is edited with the bot's own token, which doesn't expire like this one
         run.message = interaction.channel.get_partial_message(post.id)
@@ -225,14 +313,19 @@ class RaidCog(commands.Cog):
                 print(f"[WARNING] Could not update a signup post: {e}")
 
     async def set_closed(self, guild: discord.Guild, run: Run, closed: bool) -> None:
-        run.closed = closed
+        async with run.lock:
+            run.closed = closed
         await self.refresh_post(run)
         await self._notify_waitlist(guild, run)
 
     async def toggle_voice_activity(self, run: Run) -> str:
         """Switch voice activity for a run. Returns a line to show the host if it failed."""
-        run.setup.toggle_voice_activity()
-        ok = await self.voice.set_voice_activity(run.vc, run.setup.voice_activity_on)
+        async with run.lock:
+            if run.ended:
+                return "This run has already ended."
+            run.setup.toggle_voice_activity()
+            host = run.vc.guild.get_member(run.host_id)
+            ok = await self.voice.set_voice_activity(run.vc, run.setup.voice_activity_on, host)
         await self.refresh_post(run)
         return "" if ok else VOICE_FAILED
 
@@ -241,11 +334,7 @@ class RaidCog(commands.Cog):
         async with run.lock:
             if run.ended or not run.remove(member_id):
                 return False
-            nick = run.nicks.pop(member_id, None)
-
-        member = guild.get_member(member_id)
-        if member:
-            await self._restore_nick(member, nick)
+            await self._restore_nick(guild, member_id)
 
         await self.refresh_post(run)
         await self._notify_waitlist(guild, run)
@@ -258,11 +347,10 @@ class RaidCog(commands.Cog):
                 return False
             run.ended = True
         self.runs[guild.id].remove(run)
+        run.chat_restore_failed = not await self.signup_chat.release(guild, run.channel_id)
 
-        for member_id, nick in run.nicks.items():
-            member = guild.get_member(member_id)
-            if member:
-                await self._restore_nick(member, nick)
+        for member_id in run.member_ids:
+            await self._restore_nick(guild, member_id)
 
         await self.voice.release(guild, run.vc.id)
         async with run.post_lock:
@@ -275,11 +363,40 @@ class RaidCog(commands.Cog):
 
     # Member helpers
 
-    async def _restore_nick(self, member: discord.Member, nick: str | None) -> None:
-        try:
+    def _nickname_lock(self, guild_id: int, member_id: int) -> asyncio.Lock:
+        return self.nickname_locks.setdefault((guild_id, member_id), asyncio.Lock())
+
+    async def _apply_run_nick(self, member: discord.Member, run: Run, toon: str) -> None:
+        guild_id = member.guild.id
+        async with self._nickname_lock(guild_id, member.id):
+            record = storage.get_run_nicknames(guild_id).get(str(member.id))
+            if record is None:
+                record = {"original": member.nick, "applied": []}
+            elif member.nick in record["applied"]:
+                run.names[member.id] = record["original"] or member.global_name or member.name
+            nick = run.nickname(toon, member.id)
+            if nick not in record["applied"]:
+                record["applied"].append(nick)
+            storage.set_run_nickname(guild_id, member.id, record)
             await member.edit(nick=nick)
-        except discord.HTTPException:
-            pass
+
+    async def _restore_nick(self, guild: discord.Guild, member_id: int) -> None:
+        async with self._nickname_lock(guild.id, member_id):
+            if any(run.slot_of(member_id) for run in self.runs.get(guild.id, ())):
+                return
+            record = storage.get_run_nicknames(guild.id).get(str(member_id))
+            if record is None:
+                return
+            try:
+                member = await guild.fetch_member(member_id)
+                if member.nick in record["applied"] and member.nick != record["original"]:
+                    await member.edit(nick=record["original"])
+            except discord.NotFound:
+                pass
+            except discord.HTTPException as error:
+                log.warning("Run nickname restore failed (HTTP %s, Discord code %s)", error.status, error.code)
+                return
+            storage.set_run_nickname(guild.id, member_id, None)
 
     async def _notify_waitlist(self, guild: discord.Guild, run: Run) -> None:
         """DM the next person waiting, if there is now a spot they could take."""
@@ -333,6 +450,7 @@ class RaidCog(commands.Cog):
             return
         await interaction.response.defer()
         member = interaction.user
+        notes = []
 
         async with run.lock:
             if toon:
@@ -363,27 +481,29 @@ class RaidCog(commands.Cog):
             auto_closed = run.setup.auto_close and run.is_full
             if auto_closed:
                 run.closed = True
+            try:
+                await self._apply_run_nick(member, run, name)
+            except discord.HTTPException:
+                notes.append(
+                    "I couldn't update your nickname. Either you own this server, "
+                    "or my role needs to be above yours in **Server Settings > Roles**."
+                )
 
         await self.refresh_post(run)
-
-        notes = []
-        try:
-            await member.edit(nick=run.nickname(name, member.id))
-        except discord.HTTPException:
-            notes.append(
-                "I couldn't update your nickname. Either you own this server, "
-                "or my role needs to be above yours in **Server Settings > Roles**."
-            )
 
         if previous:
             reply = f"Switched to **{name}**!"
         else:
-            reply = f"You've joined the run as **{name}**! I'm sending you the Roblox link."
-        extra = {}
+            reply = f"You've joined the run as **{name}**!"
+        view = None
         if run.setup.is_lab and not run.cards.get(member.id):
             notes.append("Bringing Lab Cards? Add them so the host can see.")
-            extra["view"] = AddCardsView(self, run, member.id)
-        await interaction.followup.send("\n".join([reply, *notes]), ephemeral=True, **extra)
+            view = AddCardsView(self, run, member.id)
+        if not previous and run.setup.roblox_link:
+            if view is None:
+                view = discord.ui.View()
+            view.add_item(discord.ui.Button(label="Join on Roblox", url=run.setup.roblox_link))
+        await interaction.followup.send("\n".join([reply, *notes]), ephemeral=True, view=view)
         if not previous:
             await self._send_join_card(interaction, run, name)
 
@@ -396,12 +516,13 @@ class RaidCog(commands.Cog):
                 pass
 
     async def _send_join_card(self, interaction: discord.Interaction, run: Run, slot: str) -> None:
-        """DM a new player the run details and Roblox link, or show them privately if DMs are off."""
+        """DM the join card, or show it privately if Discord rejects the DM."""
         try:
             await interaction.user.send(**self._join_card(interaction.guild, run, slot))
-        except discord.HTTPException:
+        except discord.HTTPException as error:
+            log.warning("Signup DM failed (HTTP %s, Discord code %s)", error.status, error.code)
             await interaction.followup.send(
-                "Your DMs are off, so here it is instead.",
+                "I couldn't DM you, so here are the run details.",
                 ephemeral=True,
                 **self._join_card(interaction.guild, run, slot),
             )
@@ -409,11 +530,7 @@ class RaidCog(commands.Cog):
     def _join_card(self, guild: discord.Guild, run: Run, slot: str) -> dict:
         host = guild.get_member(run.host_id)
         name = run.setup.host_name or strip_links(host.display_name if host else "") or run.host
-        card = {"embed": build_join_embed(run, slot, name), "view": JoinLinks(run)}
-        art = toons.art_path(slot)
-        if art:
-            card["file"] = discord.File(art)
-        return card
+        return {"embed": build_join_embed(run, slot, name), "view": JoinLinks(run)}
 
     async def leave(self, interaction: discord.Interaction, run: Run):
         if await self._reply_if_over(interaction, run):
@@ -440,6 +557,23 @@ class RaidCog(commands.Cog):
             )
             return
         await CardsPanel(self, run, interaction.user.id).open(interaction)
+
+    async def open_roblox(self, interaction: discord.Interaction, run: Run):
+        if await self._reply_if_over(interaction, run):
+            return
+        if not run.slot_of(interaction.user.id):
+            await interaction.response.send_message(
+                "Sign up first to get the Roblox link.", ephemeral=True,
+            )
+            return
+        if not run.setup.roblox_link:
+            await interaction.response.send_message(
+                "This run has no Roblox link.", ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            "Here's your Roblox link.", ephemeral=True, view=JoinLinks(run),
+        )
 
     async def join_waitlist(self, interaction: discord.Interaction, run: Run):
         if await self._reply_if_over(interaction, run):

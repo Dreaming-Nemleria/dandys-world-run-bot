@@ -184,6 +184,16 @@ def set_ping_role_id(guild_id: int, role_id: int | None) -> None:
     _update(guild_id, ping_role_id=role_id)
 
 
+def get_run_ping_time(guild_id: int, role_id: int) -> int:
+    return _guild(guild_id).get("run_ping_times", {}).get(str(role_id), 0)
+
+
+def set_run_ping_time(guild_id: int, role_id: int, timestamp: int) -> None:
+    ping_times = _guild(guild_id).get("run_ping_times", {})
+    ping_times[str(role_id)] = timestamp
+    _update(guild_id, run_ping_times=ping_times)
+
+
 def get_ptt_role_ids(guild_id: int) -> list[int] | None:
     """Roles that skip push-to-talk, or None if the server never picked any."""
     return _guild(guild_id).get("ptt_role_ids")
@@ -211,6 +221,36 @@ def set_borrowed(guild_id: int, channel_id: int, original: dict | None) -> None:
     else:
         borrowed[channel_id] = original
     _update(guild_id, borrowed_channels={str(c): v for c, v in borrowed.items()})
+
+
+# Signup channels whose posting permissions need to be restored
+
+def get_signup_chat_locks(guild_id: int) -> dict:
+    return _guild(guild_id).get("signup_chat_locks", {})
+
+
+def set_signup_chat_lock(guild_id: int, channel_id: int, snapshot: dict | None) -> None:
+    locks = get_signup_chat_locks(guild_id)
+    if snapshot is None:
+        locks.pop(str(channel_id), None)
+    else:
+        locks[str(channel_id)] = snapshot
+    _update(guild_id, signup_chat_locks=locks)
+
+
+# Run nicknames waiting to be restored
+
+def get_run_nicknames(guild_id: int) -> dict:
+    return _guild(guild_id).get("run_nicknames", {})
+
+
+def set_run_nickname(guild_id: int, member_id: int, record: dict | None) -> None:
+    nicknames = get_run_nicknames(guild_id)
+    if record is None:
+        nicknames.pop(str(member_id), None)
+    else:
+        nicknames[str(member_id)] = record
+    _update(guild_id, run_nicknames=nicknames)
 
 
 # Remembered run setups

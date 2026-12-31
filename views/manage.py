@@ -9,6 +9,7 @@ import discord
 import config
 from embeds import build_cancelled_embed, build_completed_embed, build_manage_embed
 from runs import Run
+from signup_chat import UNLOCK_FAILED
 from text import strip_links
 from views.base import Form, Panel
 from views.start import DetailsForm
@@ -65,6 +66,15 @@ class ManagePanel(Panel):
 
     def embed(self) -> discord.Embed:
         embed = build_manage_embed(self.run)
+        if not self.confirming and self._is_run_host():
+            role = self.cog.ping_role(self.last_interaction.guild)
+            ready_at = self.cog.ping_wait_until(self.last_interaction.guild, role) if role else None
+            if ready_at and not self.run.closed and not self.run.is_full:
+                embed.add_field(
+                    name="Next role ping",
+                    value=f"Available <t:{ready_at}:R>. Reopen **Manage** to refresh the button.",
+                    inline=False,
+                )
         if self.confirming == "cancel":
             embed.add_field(
                 name="Cancel this run?",
@@ -94,11 +104,27 @@ class ManagePanel(Panel):
         self.button("End Run", self._open_end, style=discord.ButtonStyle.success, row=0)
         self.button("Open Signups" if self.run.closed else "Close Signups", self._toggle, row=0)
         self.button("Edit Info", self._open_details, row=0)
-        voice = "On" if self.run.setup.voice_activity_on else "Off"
-        self.button(f"Voice Activity: {voice}", self._toggle_voice, row=0)
+        action = "On" if self.run.setup.voice_activity_on else "Off"
+        self.button(f"Turn {action} Push-to-Talk Only", self._toggle_voice, row=0)
         self.button("Cancel Run", self._confirm("cancel"), style=danger, row=0)
         if self.run.member_ids:
             self._add_player_menu()
+        if self._is_run_host():
+            guild = self.last_interaction.guild
+            role = self.cog.ping_role(guild)
+            disabled = (
+                self.run.ended or self.run.closed or self.run.is_full or role is None
+                or self.cog.ping_wait_until(guild, role) is not None
+            )
+            self.button("Ping for Players", self._ping_for_players, disabled=disabled, row=2)
+
+    def _is_run_host(self) -> bool:
+        return self.last_interaction is not None and self.last_interaction.user.id == self.run.host_id
+
+    async def _ping_for_players(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        self.note = await self.cog.ping_for_players(interaction, self.run)
+        await self.show(interaction)
 
     def _add_player_menu(self) -> None:
         ids = self.run.member_ids
@@ -172,6 +198,8 @@ class ManagePanel(Panel):
     async def finish(self, interaction: discord.Interaction, embed: discord.Embed, text: str):
         await interaction.response.defer()
         finished = await self.cog.finish_run(interaction.guild, self.run, embed)
+        if finished and self.run.chat_restore_failed:
+            text += f"\n{UNLOCK_FAILED}"
         await self.close(interaction, text if finished else ENDED_TEXT)
 
 
