@@ -35,7 +35,7 @@ While a run is active, only configured hosts and people with **Manage Messages**
 
 **Manage** is also where you close signups, edit the info, remove someone, or turn **Push-to-Talk Only** on or off. It starts off for new setups. The run host and roles exempted in `/raid setup` can still use an open mic when it’s on.
 
-If signups are open and spots remain, the run host can press **Manage → Ping for Players** to notify the configured run role and link back to the signup post. The button is available immediately if the role is off cooldown and the host skipped the opening ping. An opening ping or a **Ping for Players** request starts a 15-minute cooldown for that role across runs in the same server. Reopen **Manage** when the cooldown ends to refresh the button.
+Need more players? The host can use **Manage → Ping for Players** while signups are open. If the role was pinged recently, reopen **Manage** 15 minutes after the last ping.
 
 ### Joining
 
